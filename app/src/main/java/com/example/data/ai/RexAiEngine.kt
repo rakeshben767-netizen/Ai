@@ -8,6 +8,7 @@ import android.util.Log
 import com.example.domain.model.ApkInspectionReport
 import com.example.domain.model.GitHubInspectionReport
 import com.example.domain.model.WebsiteInspectionReport
+import com.example.security.isFirebaseInitialized
 import com.example.data.prefs.AiEngineMode
 import com.example.data.prefs.RexLocalSettings
 import com.example.domain.model.ChatMessageItem
@@ -319,6 +320,13 @@ class RexAiEngine(private val context: Context) {
                     prompt = "$prompt\n\nRespond strictly with valid JSON matching keys: existingFeatures, existingArchitecture, uiDesignAnalysis, potentialBugs, missingFeatures, performanceIssues, securityIssues, reconstructionSteps, recommendations."
                 )
             } else {
+                if (!isFirebaseInitialized(context)) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Firebase AI Logic needs google-services.json (or enable Custom Endpoint in Settings). Static extraction files were preserved."
+                        )
+                    )
+                }
                 runWithFallback(primaryReportModel, fallbackReportModel) { model ->
                     val sb = StringBuilder()
                     model.generateContentStream(prompt).collect { chunk ->
@@ -362,6 +370,12 @@ class RexAiEngine(private val context: Context) {
                     """.trimIndent()
                 )
                 bitmaps.forEach { image(it) }
+            }
+
+            if (!isFirebaseInitialized(context)) {
+                return Result.failure(
+                    IllegalStateException("Gemini Vision requires google-services.json in the build.")
+                )
             }
 
             val jsonText = runWithFallback(primaryVisionModel, fallbackVisionModel) { model ->
@@ -413,6 +427,13 @@ class RexAiEngine(private val context: Context) {
                     prompt = "$prompt\n\nRespond strictly with valid JSON: {\"summary\": \"...\", \"files\": [{\"path\": \"...\", \"language\": \"kotlin\", \"content\": \"...\"}]}"
                 )
             } else {
+                if (!isFirebaseInitialized(context)) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Firebase AI code generation requires google-services.json (or enable Custom Endpoint in Settings)."
+                        )
+                    )
+                }
                 runWithFallback(primaryCodeGenModel, fallbackCodeGenModel) { model ->
                     val sb = StringBuilder()
                     model.generateContentStream(prompt).collect { chunk ->
@@ -459,6 +480,14 @@ class RexAiEngine(private val context: Context) {
                         text = answer,
                         modelUsed = settings.customModelName,
                         groundingSources = emptyList()
+                    )
+                )
+            }
+
+            if (!isFirebaseInitialized(context)) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Cloud AI chat requires google-services.json in the APK, or configure a Custom Endpoint in Settings."
                     )
                 )
             }

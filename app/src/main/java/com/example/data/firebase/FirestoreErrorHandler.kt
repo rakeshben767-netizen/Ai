@@ -1,6 +1,7 @@
 package com.example.data.firebase
 
 import android.util.Log
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -26,7 +27,11 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val currentUser = FirebaseAuth.getInstance().currentUser
+    val currentUser = runCatching {
+        if (FirebaseApp.getApps(FirebaseApp.getInstance().applicationContext).isNotEmpty()) {
+            FirebaseAuth.getInstance().currentUser
+        } else null
+    }.getOrNull()
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
             put("providerId", provider.providerId)

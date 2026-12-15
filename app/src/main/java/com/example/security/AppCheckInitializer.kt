@@ -16,10 +16,23 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+fun isFirebaseInitialized(context: Context): Boolean {
+    return try {
+        if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+            true
+        } else {
+            FirebaseApp.initializeApp(context.applicationContext) != null
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!isFirebaseInitialized(context)) {
+            Log.w(TAG, "FirebaseApp is not configured in this build (google-services.json missing). Skipping App Check.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

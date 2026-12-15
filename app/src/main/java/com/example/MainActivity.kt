@@ -71,6 +71,7 @@ import com.example.data.parsers.GitHubAndZipAnalyzer
 import com.example.data.parsers.WebsiteAnalyzer
 import com.example.data.prefs.SettingsStore
 import com.example.security.configureAppCheck
+import com.example.security.isFirebaseInitialized
 import com.example.ui.components.RexGlassCard
 import com.example.ui.components.StatusAndErrorBanner
 import com.example.ui.screens.AdminAndSettingsScreen
@@ -140,12 +141,36 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun RexRootNavigation(settingsStore: SettingsStore) {
+    val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
+
+    if (!firebaseReady) {
+        var localStudioOpen by rememberSaveable { mutableStateOf(true) }
+        if (!localStudioOpen) {
+            AuthScreen(
+                firebaseConfigured = false,
+                onOpenLocalWorkspace = { localStudioOpen = true },
+                onAuthSuccess = {}
+            )
+        } else {
+            key("local_workspace") {
+                AuthenticatedRexShell(
+                    firebaseUser = null,
+                    settingsStore = settingsStore,
+                    onExitLocalMode = { localStudioOpen = false }
+                )
+            }
+        }
+        return
+    }
+
     val auth = remember { Firebase.auth }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
     if (user == null) {
         AuthScreen(
+            firebaseConfigured = true,
             onSavePreferredName = { name -> settingsStore.setPendingDisplayName(name) },
             onAuthSuccess = {}
         )
@@ -162,15 +187,17 @@ private fun RexRootNavigation(settingsStore: SettingsStore) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuthenticatedRexShell(
-    firebaseUser: FirebaseUser,
-    settingsStore: SettingsStore
+    firebaseUser: FirebaseUser?,
+    settingsStore: SettingsStore,
+    onExitLocalMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val sessionKey = firebaseUser?.uid ?: "local_workspace"
 
     val viewModel: RexMainViewModel = viewModel(
-        key = firebaseUser.uid,
+        key = sessionKey,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -183,15 +210,17 @@ private fun AuthenticatedRexShell(
                     websiteAnalyzer = WebsiteAnalyzer(),
                     gitHubAnalyzer = GitHubAndZipAnalyzer(app),
                     settingsStore = settingsStore,
-                    currentUserId = firebaseUser.uid,
-                    currentUserEmail = firebaseUser.email.orEmpty()
+                    currentUserId = sessionKey,
+                    currentUserEmail = firebaseUser?.email.orEmpty()
                 )
             }
         }
     )
 
-    LaunchedEffect(firebaseUser.uid) {
-        viewModel.syncSignedInUser(firebaseUser)
+    LaunchedEffect(firebaseUser?.uid) {
+        if (firebaseUser != null) {
+            viewModel.syncSignedInUser(firebaseUser)
+        }
     }
 
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
@@ -377,7 +406,7 @@ private fun AuthenticatedRexShell(
 
                             RexDestination.ADMIN -> AdminAndSettingsScreen(
                                 userProfile = userProfile,
-                                userEmail = firebaseUser.email.orEmpty(),
+                                userEmail = firebaseUser?.email ?: "Local Studio (No Firebase Config)",
                                 isAdmin = viewModel.isOwnerOrAdmin,
                                 settings = settings,
                                 platformSettings = platformSettings,
@@ -396,7 +425,11 @@ private fun AuthenticatedRexShell(
                                     viewModel.savePlatformSettings(defModel, maxMb, customEn, maint)
                                 },
                                 onSignOut = {
-                                    signOutUser(credentialManager, scope)
+                                    if (firebaseUser != null) {
+                                        signOutUser(credentialManager, scope)
+                                    } else {
+                                        onExitLocalMode()
+                                    }
                                 }
                             )
                         }

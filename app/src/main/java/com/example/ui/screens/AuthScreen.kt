@@ -66,7 +66,9 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
+    firebaseConfigured: Boolean = true,
     onSavePreferredName: suspend (String) -> Unit = {},
+    onOpenLocalWorkspace: () -> Unit = {},
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -77,16 +79,18 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                onAuthSuccess()
-            },
-            onUnauthenticated = { },
-            scope = scope
-        )
+    LaunchedEffect(firebaseConfigured) {
+        if (firebaseConfigured) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    onAuthSuccess()
+                },
+                onUnauthenticated = { },
+                scope = scope
+            )
+        }
     }
 
     Box(
@@ -217,86 +221,122 @@ fun AuthScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            OutlinedTextField(
-                value = preferredName,
-                onValueChange = { if (it.length <= 60) preferredName = it },
-                label = { Text("Your Name (Optional — for Google Sign-Up)") },
-                placeholder = { Text("e.g. Rakesh Ben") },
-                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("signup_display_name_input"),
-                shape = RoundedCornerShape(14.dp)
-            )
+            if (firebaseConfigured) {
+                OutlinedTextField(
+                    value = preferredName,
+                    onValueChange = { if (it.length <= 60) preferredName = it },
+                    label = { Text("Your Name (Optional — for Google Sign-Up)") },
+                    placeholder = { Text("e.g. Rakesh Ben") },
+                    leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("signup_display_name_input"),
+                    shape = RoundedCornerShape(14.dp)
+                )
 
-            Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(14.dp))
 
-            Button(
-                onClick = {
-                    isLoading = true
-                    errorText = null
-                    scope.launch {
-                        onSavePreferredName(preferredName)
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                errorText = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
+                Button(
+                    onClick = {
+                        isLoading = true
+                        errorText = null
+                        scope.launch {
+                            onSavePreferredName(preferredName)
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorText = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isLoading = false
+                                }
+                            )
+                        }
+                    },
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("google_sign_in_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF0F172A)
+                    )
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = Color(0xFF0F172A),
+                            strokeWidth = 2.5.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Continuing with Google...",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        GoogleGMark(modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(id = R.string.continue_with_google),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-                },
-                enabled = !isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("google_sign_in_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF0F172A)
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    text = "Google Sign-In automatically creates your REX AI profile on first sign-up or signs you back in.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = Color(0xFF0F172A),
-                        strokeWidth = 2.5.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
                     Text(
-                        text = "Continuing with Google...",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
+                        text = "This GitHub APK build does not include google-services.json, so Firebase Cloud Sync & Google Sign-In are inactive. All on-device APK/Web/GitHub analyzers, Code Studio, Diff Viewer, ZIP export, and Custom AI Endpoints work offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
                     )
-                } else {
-                    GoogleGMark(modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
+                }
+
+                Button(
+                    onClick = onOpenLocalWorkspace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("open_local_workspace_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RexElectricBlue,
+                        contentColor = Color(0xFF001822)
+                    )
+                ) {
                     Text(
-                        text = stringResource(id = R.string.continue_with_google),
+                        text = "Open REX AI Studio",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
-
-            Spacer(Modifier.height(10.dp))
-
-            Text(
-                text = "Google Sign-In automatically creates your REX AI profile on first sign-up or signs you back in.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

@@ -7,6 +7,7 @@ import com.example.domain.model.JobStatus
 import com.example.domain.model.PlatformSettingsEntity
 import com.example.domain.model.RexProjectEntity
 import com.example.domain.model.RexUserProfile
+import com.example.security.isFirebaseInitialized
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -26,30 +27,41 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class RexFirestoreRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = if (isFirebaseInitialized(context.applicationContext)) {
+            runCatching {
+                FirebaseFirestore.getInstance(
+                    context.applicationContext.getString(R.string.firestore_database_id)
+                )
+            }.getOrNull()
+        } else null,
+        auth = if (isFirebaseInitialized(context.applicationContext)) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else null
     )
 
     companion object {
         const val OWNER_EMAIL = "rakeshben35@gmail.com"
     }
 
+    private fun requireDb(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Cloud Firestore is unavailable in builds without google-services.json.")
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid
+        auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
     // --- User Profile & Bootstrap ---
 
     suspend fun ensureUserProfile(user: FirebaseUser, preferredDisplayName: String = ""): Result<Unit> {
+        val activeDb = db ?: return Result.failure(IllegalStateException("Firestore unavailable"))
         val path = "users/${user.uid}"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("users").document(uid)
+            val docRef = activeDb.collection("users").document(uid)
             val existing = docRef.get().await()
             val isBootstrappedOwner = user.email.equals(OWNER_EMAIL, ignoreCase = true) && user.isEmailVerified
             val resolvedName = preferredDisplayName.trim().take(60)
@@ -82,7 +94,7 @@ class RexFirestoreRepository(
             }
 
             if (isBootstrappedOwner) {
-                val adminRef = db.collection("admins").document(uid)
+                val adminRef = activeDb.collection("admins").document(uid)
                 if (!adminRef.get().await().exists()) {
                     adminRef.set(
                         mapOf(
@@ -103,9 +115,14 @@ class RexFirestoreRepository(
     }
 
     fun observeUserProfile(userId: String): Flow<RexUserProfile?> = flow {
+        val activeDb = db
+        if (activeDb == null) {
+            emit(null)
+            return@flow
+        }
         val path = "users/$userId"
         emitAll(
-            db.collection("users").document(userId)
+            activeDb.collection("users").document(userId)
                 .snapshots()
                 .map { snap -> snap.toObject(RexUserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
@@ -113,7 +130,7 @@ class RexFirestoreRepository(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == userId) {
+                    if (auth?.currentUser?.uid == userId) {
                         handleFirestoreError(fsErr ?: error, OperationType.GET, path)
                     }
                     throw error
@@ -124,9 +141,14 @@ class RexFirestoreRepository(
     // --- Projects (Scoped by ownerId) ---
 
     fun observeUserProjects(userId: String): Flow<List<RexProjectEntity>> = flow {
+        val activeDb = db
+        if (activeDb == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "projects"
         emitAll(
-            db.collection("projects")
+            activeDb.collection("projects")
                 .whereEqualTo("ownerId", userId)
                 .snapshots()
                 .map { snap ->
@@ -138,7 +160,7 @@ class RexFirestoreRepository(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == userId) {
+                    if (auth?.currentUser?.uid == userId) {
                         handleFirestoreError(fsErr ?: error, OperationType.LIST, path)
                     }
                     throw error
@@ -159,18 +181,19 @@ class RexFirestoreRepository(
         fileCount: Long,
         apkPackageName: String
     ): Result<String> {
-        val uid = auth.currentUser?.uid
+        val activeDb = db ?: return Result.failure(IllegalStateException("Firestore unavailable"))
+        val uid = auth?.currentUser?.uid
         val path = if (projectId.isNullOrBlank()) "projects" else "projects/$projectId"
         return try {
             val activeUid = requireUserId()
-            val email = auth.currentUser?.email.orEmpty()
+            val email = auth?.currentUser?.email.orEmpty()
             val safeName = name.trim().take(80).ifEmpty { "Untitled REX Project" }
             val safeSummary = summary.take(2000)
             val safeVerified = verifiedEvidenceText.take(12000)
             val safeInferred = aiInferredText.take(12000)
 
             if (projectId.isNullOrBlank()) {
-                val docRef = db.collection("projects").document()
+                val docRef = activeDb.collection("projects").document()
                 val payload = mapOf(
                     "ownerId" to activeUid,
                     "ownerEmail" to email,
@@ -198,11 +221,11 @@ class RexFirestoreRepository(
                     if (sourceType.startsWith("APK")) {
                         userUpdates["apkUploadsCount"] = FieldValue.increment(1)
                     }
-                    db.collection("users").document(activeUid).update(userUpdates).await()
+                    activeDb.collection("users").document(activeUid).update(userUpdates).await()
                 }
                 Result.success(docRef.id)
             } else {
-                val docRef = db.collection("projects").document(projectId)
+                val docRef = activeDb.collection("projects").document(projectId)
                 docRef.update(
                     mapOf(
                         "name" to safeName,
@@ -227,9 +250,10 @@ class RexFirestoreRepository(
     }
 
     suspend fun recordAiUsage(): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val activeDb = db ?: return Result.failure(IllegalStateException("Firestore unavailable"))
+        val uid = auth?.currentUser?.uid ?: return Result.failure(IllegalStateException("Unauthenticated"))
         return try {
-            db.collection("users").document(uid).update(
+            activeDb.collection("users").document(uid).update(
                 mapOf(
                     "aiRequestsCount" to FieldValue.increment(1),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -255,8 +279,9 @@ class RexFirestoreRepository(
         errorMessage: String = ""
     ): Result<String> {
         return try {
+            val activeDb = requireDb()
             val uid = requireUserId()
-            val docRef = db.collection("jobs").document()
+            val docRef = activeDb.collection("jobs").document()
             val safeProjectId = projectId.trim().take(120).ifEmpty { "session_job" }
             val safeProjectName = projectName.trim().take(80).ifEmpty { "REX Analysis Job" }
             val payload = mapOf(
@@ -285,8 +310,13 @@ class RexFirestoreRepository(
     // --- User Jobs ---
 
     fun observeUserJobs(userId: String): Flow<List<BackendJobEntity>> = flow {
+        val activeDb = db
+        if (activeDb == null) {
+            emit(emptyList())
+            return@flow
+        }
         emitAll(
-            db.collection("jobs")
+            activeDb.collection("jobs")
                 .whereEqualTo("userId", userId)
                 .snapshots()
                 .map { snap ->
@@ -298,7 +328,7 @@ class RexFirestoreRepository(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == userId) {
+                    if (auth?.currentUser?.uid == userId) {
                         handleFirestoreError(fsErr ?: error, OperationType.LIST, "jobs")
                     }
                     throw error
@@ -309,8 +339,13 @@ class RexFirestoreRepository(
     // --- Super Admin Operations (Enforced server-side by firestore.rules isAdmin()) ---
 
     fun observeAllUsersAdmin(): Flow<List<RexUserProfile>> = flow {
+        val activeDb = db
+        if (activeDb == null) {
+            emit(emptyList())
+            return@flow
+        }
         emitAll(
-            db.collection("users")
+            activeDb.collection("users")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .snapshots()
                 .map { snap ->
@@ -328,8 +363,13 @@ class RexFirestoreRepository(
     }
 
     fun observeAllProjectsAdmin(): Flow<List<RexProjectEntity>> = flow {
+        val activeDb = db
+        if (activeDb == null) {
+            emit(emptyList())
+            return@flow
+        }
         emitAll(
-            db.collection("projects")
+            activeDb.collection("projects")
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(RexProjectEntity::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -347,8 +387,13 @@ class RexFirestoreRepository(
     }
 
     fun observeAllJobsAdmin(): Flow<List<BackendJobEntity>> = flow {
+        val activeDb = db
+        if (activeDb == null) {
+            emit(emptyList())
+            return@flow
+        }
         emitAll(
-            db.collection("jobs")
+            activeDb.collection("jobs")
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(BackendJobEntity::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -366,8 +411,13 @@ class RexFirestoreRepository(
     }
 
     fun observePlatformSettings(): Flow<PlatformSettingsEntity> = flow {
+        val activeDb = db
+        if (activeDb == null) {
+            emit(PlatformSettingsEntity())
+            return@flow
+        }
         emitAll(
-            db.collection("platform_settings").document("global")
+            activeDb.collection("platform_settings").document("global")
                 .snapshots()
                 .map { snap ->
                     snap.toObject(PlatformSettingsEntity::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -387,9 +437,10 @@ class RexFirestoreRepository(
     suspend fun setUserBlockedStatus(targetUid: String, blocked: Boolean): Result<Unit> {
         val path = "users/$targetUid"
         return try {
+            val activeDb = requireDb()
             requireUserId()
             val newStatus = if (blocked) "blocked" else "active"
-            db.collection("users").document(targetUid).update(
+            activeDb.collection("users").document(targetUid).update(
                 mapOf(
                     "status" to newStatus,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -412,6 +463,7 @@ class RexFirestoreRepository(
     ): Result<Unit> {
         val path = "platform_settings/global"
         return try {
+            val activeDb = requireDb()
             val uid = requireUserId()
             val payload = mapOf(
                 "defaultModel" to defaultModel,
@@ -421,7 +473,7 @@ class RexFirestoreRepository(
                 "updatedBy" to uid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.collection("platform_settings").document("global").set(payload).await()
+            activeDb.collection("platform_settings").document("global").set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -434,8 +486,9 @@ class RexFirestoreRepository(
     suspend fun deleteProject(projectId: String): Result<Unit> {
         val path = "projects/$projectId"
         return try {
+            val activeDb = requireDb()
             requireUserId()
-            db.collection("projects").document(projectId).delete().await()
+            activeDb.collection("projects").document(projectId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
