@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">REX AI</string>
+    <string name="app_subtitle">Reverse Engineer Anything AI</string>
+    <string name="continue_with_google">Continue with Google</string>
+</resources>

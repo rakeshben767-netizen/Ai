@@ -1,0 +1,48 @@
+services:
+  fastapi:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      REX_AI_BASE_URL: "http://vllm:8000/v1"
+      REX_AI_DEFAULT_MODEL: "Qwen/Qwen2.5-Coder-32B-Instruct"
+      REX_DATABASE_URL: "postgresql://rexai:rexai@postgres:5432/rexai"
+      REX_REDIS_URL: "redis://redis:6379/0"
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - rexai_workspaces:/var/rexai/workspaces
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rexai
+      POSTGRES_PASSWORD: rexai
+      POSTGRES_DB: rexai
+    volumes:
+      - rexai_pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+
+  # Optional self-hosted vLLM inference server (requires NVIDIA GPU host runtime)
+  vllm:
+    image: vllm/vllm-openai:latest
+    profiles: ["gpu"]
+    command: ["--model", "Qwen/Qwen2.5-Coder-32B-Instruct", "--max-model-len", "16384"]
+    ports:
+      - "8001:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  rexai_pgdata:
+  rexai_workspaces:

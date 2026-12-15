@@ -1,0 +1,6 @@
+{
+  "name": "REX AI",
+  "description": "AI-powered software analysis, reverse engineering, UI reconstruction, and Android code generation platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

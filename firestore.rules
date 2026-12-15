@@ -1,0 +1,205 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwnerEmail() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email == 'rakeshben35@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isOwnerEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.role in ['owner', 'admin', 'user'] &&
+             data.status in ['active', 'blocked'] &&
+             (!('aiRequestsCount' in data) || (data.aiRequestsCount is int && data.aiRequestsCount >= 0)) &&
+             (!('projectsCount' in data) || (data.projectsCount is int && data.projectsCount >= 0)) &&
+             (!('apkUploadsCount' in data) || (data.apkUploadsCount is int && data.apkUploadsCount >= 0));
+    }
+
+    function isValidProject(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.sourceType is string && data.sourceType.size() >= 1 && data.sourceType.size() <= 40 &&
+             (!('sourceLocation' in data) || (data.sourceLocation is string && data.sourceLocation.size() <= 400)) &&
+             data.status in ['QUEUED', 'UPLOADING', 'ANALYZING', 'AI_PROCESSING', 'GENERATING_CODE', 'BUILDING', 'COMPLETED', 'FAILED', 'CANCELLED'] &&
+             (!('summary' in data) || (data.summary is string && data.summary.size() <= 4000)) &&
+             (!('verifiedEvidenceText' in data) || (data.verifiedEvidenceText is string && data.verifiedEvidenceText.size() <= 20000)) &&
+             (!('aiInferredText' in data) || (data.aiInferredText is string && data.aiInferredText.size() <= 20000)) &&
+             data.activeVersion is int && data.activeVersion >= 1 &&
+             data.fileCount is int && data.fileCount >= 0 &&
+             (!('apkPackageName' in data) || (data.apkPackageName is string && data.apkPackageName.size() <= 180));
+    }
+
+    function isValidJob(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 &&
+             data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 100 &&
+             data.sourceType is string && data.sourceType.size() >= 1 && data.sourceType.size() <= 40 &&
+             data.status in ['QUEUED', 'UPLOADING', 'ANALYZING', 'AI_PROCESSING', 'GENERATING_CODE', 'BUILDING', 'COMPLETED', 'FAILED', 'CANCELLED'] &&
+             data.progress is int && data.progress >= 0 && data.progress <= 100 &&
+             (!('logsSummary' in data) || (data.logsSummary is string && data.logsSummary.size() <= 5000)) &&
+             (!('outputSummary' in data) || (data.outputSummary is string && data.outputSummary.size() <= 2000)) &&
+             (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 2000));
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.defaultModel is string && data.defaultModel.size() >= 1 && data.defaultModel.size() <= 100 &&
+             data.maxUploadMb is int && data.maxUploadMb >= 5 && data.maxUploadMb <= 500 &&
+             data.customEndpointsEnabled is bool &&
+             data.maintenanceMode is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    // --- Users Collection (PII protected: owner or admin only) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'status', 'aiRequestsCount', 'projectsCount', 'apkUploadsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().status == 'active' &&
+                       (incoming().role == 'user' || (incoming().role == 'owner' && isOwnerEmail())) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          incoming().role == existing().role &&
+                          incoming().status == existing().status &&
+                          incoming().email == existing().email &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'aiRequestsCount', 'projectsCount', 'apkUploadsCount', 'updatedAt']))
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- Admins Collection (Owner-bootstrapped or existing Admin) ---
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) &&
+                               isOwnerEmail() &&
+                               request.auth.uid == userId &&
+                               incoming().userId == request.auth.uid &&
+                               incoming().email == 'rakeshben35@gmail.com' &&
+                               incoming().keys().hasAll(['userId', 'email', 'createdAt']) &&
+                               incoming().keys().hasOnly(['userId', 'email', 'createdAt']) &&
+                               incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow delete: if false;
+    }
+
+    // --- Projects Collection (User-isolated via ownerId) ---
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(projectId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'sourceType', 'status', 'activeVersion', 'fileCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'ownerEmail', 'name', 'sourceType', 'sourceLocation', 'status', 'summary', 'verifiedEvidenceText', 'aiInferredText', 'activeVersion', 'fileCount', 'apkPackageName', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidProject(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(projectId) &&
+                       isValidProject(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         isAdmin() ||
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'name', 'status', 'summary', 'verifiedEvidenceText', 'aiInferredText',
+                            'activeVersion', 'fileCount', 'apkPackageName', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // --- Jobs Collection ---
+    match /jobs/{jobId} {
+      allow get: if isSignedIn() && isValidId(jobId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(jobId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'projectId', 'projectName', 'sourceType', 'status', 'progress', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'projectId', 'projectName', 'sourceType', 'status', 'progress', 'logsSummary', 'outputSummary', 'errorMessage', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidJob(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(jobId) &&
+                       isValidJob(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow delete: if isAdmin() && isValidId(jobId);
+    }
+
+    // --- Platform Settings Collection ---
+    match /platform_settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(settingId) &&
+                               incoming().keys().hasAll(['defaultModel', 'maxUploadMb', 'customEndpointsEnabled', 'maintenanceMode', 'updatedBy', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['defaultModel', 'maxUploadMb', 'customEndpointsEnabled', 'maintenanceMode', 'updatedBy', 'updatedAt']) &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                               isValidPlatformSettings(incoming());
+      allow delete: if false;
+    }
+  }
+}

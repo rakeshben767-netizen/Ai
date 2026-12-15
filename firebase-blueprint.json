@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "RexUserProfile": {
+      "title": "RexUserProfile",
+      "description": "Authenticated user account, role, status, and usage counters",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "admin", "user"] },
+        "status": { "type": "string", "enum": ["active", "blocked"] },
+        "aiRequestsCount": { "type": "integer" },
+        "projectsCount": { "type": "integer" },
+        "apkUploadsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin privilege marker document",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "createdAt"]
+    },
+    "RexProject": {
+      "title": "RexProject",
+      "description": "User-scoped reverse engineering project metadata and evidence summary",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "name": { "type": "string" },
+        "sourceType": { "type": "string" },
+        "sourceLocation": { "type": "string" },
+        "status": { "type": "string" },
+        "summary": { "type": "string" },
+        "verifiedEvidenceText": { "type": "string" },
+        "aiInferredText": { "type": "string" },
+        "activeVersion": { "type": "integer" },
+        "fileCount": { "type": "integer" },
+        "apkPackageName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "sourceType", "status", "activeVersion", "fileCount", "createdAt", "updatedAt"]
+    },
+    "BackendJob": {
+      "title": "BackendJob",
+      "description": "Analysis and code generation job telemetry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectName": { "type": "string" },
+        "sourceType": { "type": "string" },
+        "status": { "type": "string" },
+        "progress": { "type": "integer" },
+        "logsSummary": { "type": "string" },
+        "outputSummary": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "projectName", "sourceType", "status", "progress", "createdAt", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration managed by admins",
+      "type": "object",
+      "properties": {
+        "defaultModel": { "type": "string" },
+        "maxUploadMb": { "type": "integer" },
+        "customEndpointsEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["defaultModel", "maxUploadMb", "customEndpointsEnabled", "maintenanceMode", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/RexUserProfile" },
+      "description": "User profiles and usage metrics"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin role verification documents"
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/RexProject" },
+      "description": "User-owned reverse engineering projects"
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/BackendJob" },
+      "description": "Job status and log records"
+    },
+    "/platform_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform configuration"
+    }
+  }
+}
