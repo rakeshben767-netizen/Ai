@@ -10,6 +10,7 @@ import com.example.data.firebase.RexFirestoreRepository
 import com.example.data.parsers.ApkAnalyzerEngine
 import com.example.data.parsers.DiffAndZipExporter
 import com.example.data.parsers.GitHubAndZipAnalyzer
+import com.example.data.parsers.StaticReportAndScaffoldBuilder
 import com.example.data.parsers.WebsiteAnalyzer
 import com.example.data.prefs.AiEngineMode
 import com.example.data.prefs.RexLocalSettings
@@ -88,12 +89,21 @@ class RexMainViewModel(
     private val gitHubAnalyzer: GitHubAndZipAnalyzer,
     private val settingsStore: SettingsStore,
     private val currentUserId: String,
-    private val currentUserEmail: String
+    private val currentUserEmail: String,
+    private val isFirebaseAvailable: () -> Boolean = { false }
 ) : ViewModel() {
 
     private companion object {
         const val TAG = "RexMainVM"
         const val STOP_MS = 5000L
+    }
+
+    private val _localProjects = MutableStateFlow<List<RexProjectEntity>>(emptyList())
+    private val _localWorkspaces = mutableMapOf<String, ActiveWorkspaceState>()
+
+    private fun isCloudAiReady(cfg: RexLocalSettings): Boolean {
+        return isFirebaseAvailable() ||
+            (cfg.aiEngineMode == AiEngineMode.CUSTOM_ENDPOINT && cfg.customEndpointUrl.isNotBlank())
     }
 
     val settings: StateFlow<RexLocalSettings> = settingsStore.settingsFlow
@@ -108,15 +118,21 @@ class RexMainViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), null)
 
-    val projectsState: StateFlow<DataUiState<List<RexProjectEntity>>> = repository.observeUserProjects(currentUserId)
-        .map<List<RexProjectEntity>, DataUiState<List<RexProjectEntity>>> { DataUiState.Success(it) }
-        .catch { err ->
-            val fsErr = generateSequence(err) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
-            if (fsErr == null && err is CancellationException) throw err
-            val root = fsErr ?: err
-            emit(DataUiState.Error(root.message ?: "Failed to load projects"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DataUiState.Loading)
+    val projectsState: StateFlow<DataUiState<List<RexProjectEntity>>> = if (isFirebaseAvailable()) {
+        repository.observeUserProjects(currentUserId)
+            .map<List<RexProjectEntity>, DataUiState<List<RexProjectEntity>>> { DataUiState.Success(it) }
+            .catch { err ->
+                val fsErr = generateSequence(err) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fsErr == null && err is CancellationException) throw err
+                val root = fsErr ?: err
+                emit(DataUiState.Error(root.message ?: "Failed to load projects"))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DataUiState.Loading)
+    } else {
+        _localProjects
+            .map<List<RexProjectEntity>, DataUiState<List<RexProjectEntity>>> { DataUiState.Success(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), DataUiState.Success(emptyList()))
+    }
 
     val jobsState: StateFlow<DataUiState<List<BackendJobEntity>>> = repository.observeUserJobs(currentUserId)
         .map<List<BackendJobEntity>, DataUiState<List<BackendJobEntity>>> { DataUiState.Success(it) }
@@ -205,6 +221,10 @@ class RexMainViewModel(
     }
 
     fun openExistingProject(project: RexProjectEntity) {
+        _localWorkspaces[project.id]?.let { savedLocal ->
+            _workspace.value = savedLocal
+            return
+        }
         val type = SourceInputType.entries.firstOrNull { it.name == project.sourceType } ?: SourceInputType.APK_FILE
         _workspace.value = ActiveWorkspaceState(
             projectId = project.id,
@@ -472,6 +492,56 @@ class RexMainViewModel(
         initialFiles: List<GeneratedFile>
     ) {
         val currentSettings = settings.value
+        if (!isCloudAiReady(currentSettings)) {
+            val currentState = _workspace.value
+            val bundle = StaticReportAndScaffoldBuilder.buildReportAndFiles(
+                projectName = projectName,
+                sourceType = sourceType,
+                sourceLocation = sourceLocation,
+                apkReport = currentState.apkReport,
+                websiteReport = currentState.websiteReport,
+                gitHubReport = currentState.gitHubReport,
+                initialFiles = initialFiles
+            )
+            val v1 = ProjectVersionSnapshot(
+                versionNumber = 1,
+                label = "v1 — On-Device Static Analysis & Scaffold",
+                summary = bundle.summary,
+                files = bundle.files
+            )
+            val bannerNotice = "${bundle.summary} Add a Custom AI Endpoint in Settings for cloud LLM reasoning."
+            val localId = currentState.projectId ?: UUID.randomUUID().toString()
+            _workspace.update {
+                it.copy(
+                    projectId = localId,
+                    isBusy = false,
+                    jobStatus = JobStatus.COMPLETED,
+                    progressPercent = 100,
+                    progressLabel = "On-device analysis & v1 scaffold ready",
+                    statusMessage = bannerNotice,
+                    errorMessage = null,
+                    modificationReport = bundle.report,
+                    versions = listOf(v1),
+                    activeVersionIndex = 0,
+                    selectedFilePath = bundle.files.firstOrNull()?.path
+                )
+            }
+            saveLocalProjectSnapshot(
+                projectId = localId,
+                name = projectName,
+                sourceType = sourceType,
+                sourceLocation = sourceLocation,
+                summary = bundle.summary,
+                verifiedEvidence = evidence,
+                inferredSummary = bundle.report.existingArchitecture,
+                activeVersion = 1L,
+                fileCount = bundle.files.size.toLong(),
+                apkPackage = apkPackage,
+                workspaceSnapshot = _workspace.value
+            )
+            return
+        }
+
         val reportResult = aiEngine.generateModificationReport(evidence, currentSettings)
         reportResult.fold(
             onSuccess = { modReport ->
@@ -630,6 +700,53 @@ class RexMainViewModel(
                     progressLabel = "Applying modifications in separate version...",
                     errorMessage = null
                 )
+            }
+
+            if (!isCloudAiReady(settings.value)) {
+                val (summary, newFiles) = StaticReportAndScaffoldBuilder.applyStaticModification(
+                    projectName = state.projectName,
+                    instructions = instructions,
+                    existingFiles = currentFiles
+                )
+                val nextVerNum = (state.versions.maxOfOrNull { it.versionNumber } ?: 0) + 1
+                val newSnapshot = ProjectVersionSnapshot(
+                    versionNumber = nextVerNum,
+                    label = "v$nextVerNum — $versionLabel",
+                    summary = summary,
+                    files = newFiles
+                )
+                val updatedVersions = state.versions + newSnapshot
+                val localId = state.projectId ?: UUID.randomUUID().toString()
+                _workspace.update {
+                    it.copy(
+                        projectId = localId,
+                        isBusy = false,
+                        jobStatus = JobStatus.COMPLETED,
+                        progressPercent = 100,
+                        progressLabel = "Created version v$nextVerNum",
+                        statusMessage = summary,
+                        errorMessage = null,
+                        versions = updatedVersions,
+                        activeVersionIndex = updatedVersions.lastIndex,
+                        selectedFilePath = newFiles.firstOrNull { f -> f.isModified }?.path ?: newFiles.firstOrNull()?.path
+                    )
+                }
+                if (!isFirebaseAvailable()) {
+                    saveLocalProjectSnapshot(
+                        projectId = localId,
+                        name = state.projectName,
+                        sourceType = state.sourceType,
+                        sourceLocation = state.sourceLocation,
+                        summary = summary,
+                        verifiedEvidence = evidence,
+                        inferredSummary = summary,
+                        activeVersion = nextVerNum.toLong(),
+                        fileCount = newFiles.size.toLong(),
+                        apkPackage = state.apkReport?.packageName.orEmpty(),
+                        workspaceSnapshot = _workspace.value
+                    )
+                }
+                return@launch
             }
 
             aiEngine.generateReconstructedCode(
@@ -871,10 +988,49 @@ class RexMainViewModel(
     }
 
     fun deleteProject(projectId: String) {
+        if (!isFirebaseAvailable()) {
+            _localWorkspaces.remove(projectId)
+            _localProjects.update { list -> list.filterNot { it.id == projectId } }
+            return
+        }
         viewModelScope.launch {
             repository.deleteProject(projectId).onFailure { err ->
                 _workspace.update { it.copy(errorMessage = err.localizedMessage ?: "Failed to delete project") }
             }
+        }
+    }
+
+    private fun saveLocalProjectSnapshot(
+        projectId: String,
+        name: String,
+        sourceType: SourceInputType,
+        sourceLocation: String,
+        summary: String,
+        verifiedEvidence: String,
+        inferredSummary: String,
+        activeVersion: Long,
+        fileCount: Long,
+        apkPackage: String,
+        workspaceSnapshot: ActiveWorkspaceState
+    ) {
+        _localWorkspaces[projectId] = workspaceSnapshot
+        val entity = RexProjectEntity(
+            id = projectId,
+            ownerId = currentUserId,
+            ownerEmail = currentUserEmail,
+            name = name.trim().take(80).ifEmpty { "Untitled REX Project" },
+            sourceType = sourceType.name,
+            sourceLocation = sourceLocation.take(300),
+            status = JobStatus.COMPLETED.name,
+            summary = summary,
+            verifiedEvidenceText = verifiedEvidence,
+            aiInferredText = inferredSummary,
+            activeVersion = activeVersion,
+            fileCount = fileCount,
+            apkPackageName = apkPackage
+        )
+        _localProjects.update { current ->
+            listOf(entity) + current.filterNot { it.id == projectId }
         }
     }
 

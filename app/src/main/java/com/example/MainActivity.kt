@@ -211,7 +211,8 @@ private fun AuthenticatedRexShell(
                     gitHubAnalyzer = GitHubAndZipAnalyzer(app),
                     settingsStore = settingsStore,
                     currentUserId = sessionKey,
-                    currentUserEmail = firebaseUser?.email.orEmpty()
+                    currentUserEmail = firebaseUser?.email.orEmpty(),
+                    isFirebaseAvailable = { isFirebaseInitialized(app) }
                 )
             }
         }

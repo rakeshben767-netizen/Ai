@@ -1,8 +1,13 @@
 package com.example
 
 import com.example.data.parsers.DiffAndZipExporter
+import com.example.data.parsers.StaticReportAndScaffoldBuilder
 import com.example.data.parsers.WebsiteAnalyzer
+import com.example.domain.model.ApkInspectionReport
 import com.example.domain.model.DiffLineType
+import com.example.domain.model.GeneratedFile
+import com.example.domain.model.ModCategory
+import com.example.domain.model.SourceInputType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,5 +53,54 @@ class RexCoreParsersUnitTest {
         assertTrue(report.frameworksDetected.contains("Tailwind CSS"))
         assertTrue(report.publicApiReferences.any { it.contains("api.example.com/api/v1/projects") })
         assertTrue(report.navigationLinks.any { it.contains("/docs") })
+    }
+
+    @Test
+    fun `static report and scaffold builder produces apk audit recommendations and kotlin files`() {
+        val apk = ApkInspectionReport(
+            fileName = "demo-sample.apk",
+            fileSizeBytes = 204800L,
+            sha256 = "0123456789abcdef0123456789abcdef",
+            isValidZipApk = true,
+            packageName = "com.demo.class",
+            versionName = "1.2.0",
+            versionCode = "12",
+            minSdk = "21",
+            targetSdk = "33",
+            permissions = listOf("android.permission.INTERNET", "android.permission.CAMERA"),
+            activities = listOf("com.demo.MainActivity", "com.demo.SettingsActivity"),
+            dexFileCount = 1,
+            dexTotalClasses = 420,
+            dexTotalMethods = 3100,
+            detectedDependencies = listOf("OkHttp", "Retrofit"),
+            apiEndpointsFound = listOf("http://legacy.demo.internal/v1/feed"),
+            manifestXmlPreview = "<manifest package=\"com.demo.class\"/>"
+        )
+
+        val bundle = StaticReportAndScaffoldBuilder.buildReportAndFiles(
+            projectName = apk.packageName,
+            sourceType = SourceInputType.APK_FILE,
+            sourceLocation = apk.fileName,
+            apkReport = apk,
+            websiteReport = null,
+            gitHubReport = null,
+            initialFiles = listOf(GeneratedFile("extracted/AndroidManifest.xml", "xml", apk.manifestXmlPreview))
+        )
+
+        assertTrue(bundle.report.securityIssues.any { it.contains("http://", ignoreCase = true) })
+        assertTrue(bundle.report.securityIssues.any { it.contains("CAMERA") })
+        assertTrue(bundle.report.recommendations.any { it.category == ModCategory.SECURITY })
+        assertTrue(bundle.files.any { it.path == "TECHNICAL_REPORT.md" })
+        assertTrue(bundle.files.any { it.path.endsWith("MainActivity.kt") })
+        assertTrue(bundle.files.any { it.path == "app/src/main/res/xml/network_security_config.xml" })
+        assertTrue(bundle.files.any { it.path == "extracted/AndroidManifest.xml" })
+        assertEquals("com.demo.classapp", StaticReportAndScaffoldBuilder.sanitizePackageName("com.demo.class"))
+
+        val (_, modifiedFiles) = StaticReportAndScaffoldBuilder.applyStaticModification(
+            projectName = apk.packageName,
+            instructions = "Harden security and enforce HTTPS",
+            existingFiles = bundle.files
+        )
+        assertTrue(modifiedFiles.any { it.path == "app/src/main/AndroidManifest.xml" && it.isModified })
     }
 }
