@@ -24,12 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,13 +62,18 @@ import com.example.data.firebase.onGoogleSignInClicked
 import com.example.ui.components.RexGlassCard
 import com.example.ui.theme.RexElectricBlue
 import com.example.ui.theme.RexNeonPurple
+import kotlinx.coroutines.launch
 
 @Composable
-fun AuthScreen(onAuthSuccess: () -> Unit) {
+fun AuthScreen(
+    onSavePreferredName: suspend (String) -> Unit = {},
+    onAuthSuccess: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    var preferredName by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -208,26 +215,46 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 }
             }
 
+            Spacer(Modifier.height(16.dp))
+
+            OutlinedTextField(
+                value = preferredName,
+                onValueChange = { if (it.length <= 60) preferredName = it },
+                label = { Text("Your Name (Optional — for Google Sign-Up)") },
+                placeholder = { Text("e.g. Rakesh Ben") },
+                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("signup_display_name_input"),
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            Spacer(Modifier.height(14.dp))
+
             Button(
                 onClick = {
                     isLoading = true
                     errorText = null
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorText = msg
-                        },
-                        scope = scope,
-                        onAuthCancelled = {
-                            isLoading = false
-                        }
-                    )
+                    scope.launch {
+                        onSavePreferredName(preferredName)
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                isLoading = false
+                                onAuthSuccess()
+                            },
+                            onAuthError = { msg ->
+                                isLoading = false
+                                errorText = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = {
+                                isLoading = false
+                            }
+                        )
+                    }
                 },
                 enabled = !isLoading,
                 modifier = Modifier
@@ -262,6 +289,14 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     )
                 }
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = "Google Sign-In automatically creates your REX AI profile on first sign-up or signs you back in.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

@@ -187,7 +187,8 @@ class RexMainViewModel(
 
     fun syncSignedInUser(user: FirebaseUser) {
         viewModelScope.launch {
-            repository.ensureUserProfile(user)
+            val preferredName = settingsStore.consumePendingDisplayName()
+            repository.ensureUserProfile(user, preferredName)
         }
     }
 

@@ -45,18 +45,21 @@ class RexFirestoreRepository(
 
     // --- User Profile & Bootstrap ---
 
-    suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
+    suspend fun ensureUserProfile(user: FirebaseUser, preferredDisplayName: String = ""): Result<Unit> {
         val path = "users/${user.uid}"
         return try {
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid)
             val existing = docRef.get().await()
             val isBootstrappedOwner = user.email.equals(OWNER_EMAIL, ignoreCase = true) && user.isEmailVerified
+            val resolvedName = preferredDisplayName.trim().take(60)
+                .ifEmpty { user.displayName?.trim()?.take(60).orEmpty() }
+                .ifEmpty { "REX Architect" }
             if (!existing.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
                     "email" to (user.email ?: ""),
-                    "displayName" to (user.displayName?.take(60) ?: "REX Architect"),
+                    "displayName" to resolvedName,
                     "role" to if (isBootstrappedOwner) "owner" else "user",
                     "status" to "active",
                     "aiRequestsCount" to 0L,
@@ -67,9 +70,12 @@ class RexFirestoreRepository(
                 )
                 docRef.set(payload).await()
             } else {
+                val updatedName = preferredDisplayName.trim().take(60)
+                    .ifEmpty { user.displayName?.trim()?.take(60).orEmpty() }
+                    .ifEmpty { existing.getString("displayName") ?: "REX Architect" }
                 docRef.update(
                     mapOf(
-                        "displayName" to (user.displayName?.take(60) ?: existing.getString("displayName") ?: "REX Architect"),
+                        "displayName" to updatedName,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()

@@ -26,7 +26,14 @@
 - Deploy security rules to Firebase:
   `firestore.rules` is configured for the project's named Firestore database.
 
-## Android Build
+## Android Build & GitHub APK Releases
+Local build:
 ```bash
 ./gradlew :app:assembleDebug
 ```
+
+Automated GitHub Releases (`.github/workflows/release-apk.yml`):
+1. Push this repository to GitHub (or use **Push to GitHub** in AI Studio).
+2. Either push a version tag (`git tag v1.0.0 && git push origin v1.0.0`) or run the **Build and Release Android APK** workflow manually from the GitHub **Actions** tab.
+3. GitHub Actions compiles the `.apk` and attaches it to a new entry under **GitHub Releases**.
+

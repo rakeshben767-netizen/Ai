@@ -145,7 +145,10 @@ private fun RexRootNavigation(settingsStore: SettingsStore) {
     val user = currentUser
 
     if (user == null) {
-        AuthScreen(onAuthSuccess = {})
+        AuthScreen(
+            onSavePreferredName = { name -> settingsStore.setPendingDisplayName(name) },
+            onAuthSuccess = {}
+        )
     } else {
         key(user.uid) {
             AuthenticatedRexShell(

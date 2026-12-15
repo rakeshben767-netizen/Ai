@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.rexDataStore: DataStore<Preferences> by preferencesDataStore(name = "rex_ai_settings")
@@ -29,7 +30,8 @@ data class RexLocalSettings(
     val customEndpointUrl: String = "",
     val customModelName: String = "qwen2.5-coder-32b-instruct",
     val customApiKey: String = "",
-    val backendApiUrl: String = ""
+    val backendApiUrl: String = "",
+    val pendingDisplayName: String = ""
 )
 
 class SettingsStore(private val context: Context) {
@@ -40,6 +42,7 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_MODEL_NAME = stringPreferencesKey("custom_model_name")
         val CUSTOM_API_KEY = stringPreferencesKey("custom_api_key")
         val BACKEND_API_URL = stringPreferencesKey("backend_api_url")
+        val PENDING_DISPLAY_NAME = stringPreferencesKey("pending_display_name")
     }
 
     val settingsFlow: Flow<RexLocalSettings> = context.rexDataStore.data.map { prefs ->
@@ -52,7 +55,8 @@ class SettingsStore(private val context: Context) {
             customEndpointUrl = prefs[Keys.CUSTOM_ENDPOINT_URL].orEmpty(),
             customModelName = prefs[Keys.CUSTOM_MODEL_NAME] ?: "qwen2.5-coder-32b-instruct",
             customApiKey = prefs[Keys.CUSTOM_API_KEY].orEmpty(),
-            backendApiUrl = prefs[Keys.BACKEND_API_URL].orEmpty()
+            backendApiUrl = prefs[Keys.BACKEND_API_URL].orEmpty(),
+            pendingDisplayName = prefs[Keys.PENDING_DISPLAY_NAME].orEmpty()
         )
     }
 
@@ -76,5 +80,17 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.CUSTOM_API_KEY] = customApiKey.trim()
             prefs[Keys.BACKEND_API_URL] = backendApiUrl.trim()
         }
+    }
+
+    suspend fun setPendingDisplayName(name: String) {
+        context.rexDataStore.edit { it[Keys.PENDING_DISPLAY_NAME] = name.trim().take(60) }
+    }
+
+    suspend fun consumePendingDisplayName(): String {
+        val current = settingsFlow.first().pendingDisplayName.trim()
+        if (current.isNotEmpty()) {
+            context.rexDataStore.edit { it.remove(Keys.PENDING_DISPLAY_NAME) }
+        }
+        return current
     }
 }
