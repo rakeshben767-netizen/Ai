@@ -376,6 +376,9 @@ private fun AuthenticatedRexShell(
                             RexDestination.ANALYZER -> AnalyzerWorkspaceScreen(
                                 workspace = workspace,
                                 onSelectInputType = { viewModel.startNewWorkspace(it) },
+                                onAnalyzeCombinedApkAndScreenshots = { apkUri, apkUrl, shotUris, notes ->
+                                    viewModel.analyzeCombinedApkAndScreenshots(apkUri, apkUrl, shotUris, notes)
+                                },
                                 onAnalyzeApkUri = { viewModel.analyzeApkUri(it) },
                                 onAnalyzeApkUrl = { viewModel.analyzeApkUrl(it) },
                                 onAnalyzeScreenshots = { uris, notes -> viewModel.analyzeScreenshots(uris, notes) },
@@ -400,6 +403,8 @@ private fun AuthenticatedRexShell(
 
                             RexDestination.CHAT -> ArchitectChatScreen(
                                 workspace = workspace,
+                                isCloudChatReady = viewModel.firebaseConnected ||
+                                    (settings.aiEngineMode == com.example.data.prefs.AiEngineMode.CUSTOM_ENDPOINT && settings.customEndpointUrl.isNotBlank()),
                                 onSendMessage = { text, deep, grounded ->
                                     viewModel.sendChatMessage(text, deep, grounded)
                                 }
@@ -407,8 +412,9 @@ private fun AuthenticatedRexShell(
 
                             RexDestination.ADMIN -> AdminAndSettingsScreen(
                                 userProfile = userProfile,
-                                userEmail = firebaseUser?.email ?: "Local Studio (No Firebase Config)",
+                                userEmail = firebaseUser?.email ?: "Local Studio (On-Device Mode)",
                                 isAdmin = viewModel.isOwnerOrAdmin,
+                                firebaseConnected = viewModel.firebaseConnected,
                                 settings = settings,
                                 platformSettings = platformSettings,
                                 adminUsersState = adminUsersState,

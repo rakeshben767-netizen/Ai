@@ -7,6 +7,8 @@ import com.example.domain.model.ApkInspectionReport
 import com.example.domain.model.DiffLineType
 import com.example.domain.model.GeneratedFile
 import com.example.domain.model.ModCategory
+import com.example.domain.model.ScreenVisionItem
+import com.example.domain.model.ScreenshotAnalysisReport
 import com.example.domain.model.SourceInputType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -74,24 +76,43 @@ class RexCoreParsersUnitTest {
             dexTotalMethods = 3100,
             detectedDependencies = listOf("OkHttp", "Retrofit"),
             apiEndpointsFound = listOf("http://legacy.demo.internal/v1/feed"),
+            architectureGraph = listOf("UI Layer: MainActivity, SettingsActivity", "Network Layer: OkHttp -> 1 endpoint(s)"),
             manifestXmlPreview = "<manifest package=\"com.demo.class\"/>"
+        )
+        val shots = ScreenshotAnalysisReport(
+            screenCount = 1,
+            appRelationshipSummary = "Dark dashboard layout",
+            screens = listOf(
+                ScreenVisionItem(
+                    screenName = "FeedHome",
+                    layoutSummary = "1080x2400 Portrait Dark surface",
+                    components = listOf("TopAppBar", "Card List"),
+                    colorTokens = listOf("#112233", "#FF5500", "#1E293B"),
+                    typographyNotes = "Dark surface contrast"
+                )
+            )
         )
 
         val bundle = StaticReportAndScaffoldBuilder.buildReportAndFiles(
             projectName = apk.packageName,
-            sourceType = SourceInputType.APK_FILE,
+            sourceType = SourceInputType.APK_WITH_SCREENSHOTS,
             sourceLocation = apk.fileName,
             apkReport = apk,
             websiteReport = null,
             gitHubReport = null,
-            initialFiles = listOf(GeneratedFile("extracted/AndroidManifest.xml", "xml", apk.manifestXmlPreview))
+            initialFiles = listOf(GeneratedFile("extracted/AndroidManifest.xml", "xml", apk.manifestXmlPreview)),
+            screenshotReport = shots
         )
 
         assertTrue(bundle.report.securityIssues.any { it.contains("http://", ignoreCase = true) })
         assertTrue(bundle.report.securityIssues.any { it.contains("CAMERA") })
         assertTrue(bundle.report.recommendations.any { it.category == ModCategory.SECURITY })
         assertTrue(bundle.files.any { it.path == "TECHNICAL_REPORT.md" })
-        assertTrue(bundle.files.any { it.path.endsWith("MainActivity.kt") })
+        val themeFile = bundle.files.first { it.path.endsWith("Theme.kt") }
+        assertTrue(themeFile.content.contains("0xFFFF5500"))
+        assertTrue(themeFile.content.contains("0xFF112233"))
+        val mainActivity = bundle.files.first { it.path.endsWith("MainActivity.kt") }
+        assertTrue(mainActivity.content.contains("FeedHome"))
         assertTrue(bundle.files.any { it.path == "app/src/main/res/xml/network_security_config.xml" })
         assertTrue(bundle.files.any { it.path == "extracted/AndroidManifest.xml" })
         assertEquals("com.demo.classapp", StaticReportAndScaffoldBuilder.sanitizePackageName("com.demo.class"))

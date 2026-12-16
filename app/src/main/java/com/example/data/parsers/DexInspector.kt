@@ -13,12 +13,13 @@ data class DexSummary(
     val packages: List<String>,
     val classSample: List<String>,
     val inferredDependencies: List<String>,
-    val apiEndpoints: List<String>
+    val apiEndpoints: List<String>,
+    val architectureFlows: List<String> = emptyList()
 )
 
 /**
  * Inspects Dalvik Executable (classes*.dex) headers, string tables, type tables,
- * and class descriptors directly on-device.
+ * and class descriptors directly on-device, building an evidence-backed architecture map.
  */
 object DexInspector {
 
@@ -26,11 +27,11 @@ object DexInspector {
 
     fun inspect(bytes: ByteArray): DexSummary {
         if (bytes.size < 112) {
-            return DexSummary(false, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), emptyList())
+            return DexSummary(false, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
         }
         val magic = String(bytes, 0, 4, StandardCharsets.US_ASCII)
         if (magic != "dex\n") {
-            return DexSummary(false, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), emptyList())
+            return DexSummary(false, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
         }
 
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -63,6 +64,11 @@ object DexInspector {
         val classSample = linkedSetOf<String>()
         val packages = linkedSetOf<String>()
         val dependencies = linkedSetOf<String>()
+        val uiClasses = linkedSetOf<String>()
+        val stateClasses = linkedSetOf<String>()
+        val networkClasses = linkedSetOf<String>()
+        val storageClasses = linkedSetOf<String>()
+        val authClasses = linkedSetOf<String>()
 
         val maxTypes = typeIdsSize.coerceAtMost(15_000)
         if (typeIdsOff > 0 && typeIdsOff + maxTypes * 4 <= bytes.size) {
@@ -77,10 +83,37 @@ object DexInspector {
                         if (pkg.isNotBlank() && packages.size < 60) {
                             packages.add(pkg)
                         }
+                        if (!isFrameworkNamespace(fqcn)) {
+                            val simple = fqcn.substringAfterLast('.').substringBefore('$')
+                            val lower = simple.lowercase()
+                            when {
+                                lower.endsWith("activity") || lower.endsWith("fragment") || lower.endsWith("screen") || lower.endsWith("dialog") ->
+                                    if (uiClasses.size < 8) uiClasses.add(simple)
+                                lower.endsWith("viewmodel") || lower.endsWith("presenter") || lower.endsWith("controller") || lower.endsWith("state") ->
+                                    if (stateClasses.size < 8) stateClasses.add(simple)
+                                lower.contains("repository") || lower.contains("apiclient") || lower.endsWith("api") || lower.endsWith("network") ->
+                                    if (networkClasses.size < 8) networkClasses.add(simple)
+                                lower.contains("dao") || lower.contains("database") || lower.contains("prefs") || lower.contains("datastore") ->
+                                    if (storageClasses.size < 8) storageClasses.add(simple)
+                                lower.contains("auth") || lower.contains("login") || lower.contains("session") || lower.contains("token") ->
+                                    if (authClasses.size < 8) authClasses.add(simple)
+                            }
+                        }
                     }
                     detectDependency(fqcn)?.let { dependencies.add(it) }
                 }
             }
+        }
+
+        val architectureFlows = buildList {
+            if (uiClasses.isNotEmpty()) add("UI Layer: ${uiClasses.joinToString(", ")}")
+            if (stateClasses.isNotEmpty()) add("State / ViewModel Layer: ${stateClasses.joinToString(", ")}")
+            if (networkClasses.isNotEmpty() || endpoints.isNotEmpty()) {
+                val netSummary = networkClasses.joinToString(", ").ifBlank { "HTTP/REST Client" }
+                add("Network Layer: $netSummary -> ${endpoints.size} endpoint(s)")
+            }
+            if (storageClasses.isNotEmpty()) add("Persistence Layer: ${storageClasses.joinToString(", ")}")
+            if (authClasses.isNotEmpty()) add("Identity / Session Layer: ${authClasses.joinToString(", ")}")
         }
 
         return DexSummary(
@@ -92,9 +125,18 @@ object DexInspector {
             packages = packages.toList(),
             classSample = classSample.toList(),
             inferredDependencies = dependencies.toList(),
-            apiEndpoints = endpoints.take(25)
+            apiEndpoints = endpoints.take(25),
+            architectureFlows = architectureFlows
         )
     }
+
+    private fun isFrameworkNamespace(fqcn: String): Boolean =
+        fqcn.startsWith("androidx.") ||
+            fqcn.startsWith("com.google.") ||
+            fqcn.startsWith("kotlin.") ||
+            fqcn.startsWith("kotlinx.") ||
+            fqcn.startsWith("okhttp3.") ||
+            fqcn.startsWith("retrofit2.")
 
     private fun readMutf8String(bytes: ByteArray, offset: Int): String {
         if (offset < 0 || offset >= bytes.size) return ""

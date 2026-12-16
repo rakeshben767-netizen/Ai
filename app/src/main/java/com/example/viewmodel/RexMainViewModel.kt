@@ -52,7 +52,7 @@ sealed interface DataUiState<out T> {
 data class ActiveWorkspaceState(
     val projectId: String? = null,
     val projectName: String = "New REX Analysis",
-    val sourceType: SourceInputType = SourceInputType.APK_FILE,
+    val sourceType: SourceInputType = SourceInputType.APK_WITH_SCREENSHOTS,
     val sourceLocation: String = "",
     val jobStatus: JobStatus = JobStatus.QUEUED,
     val progressPercent: Int = 0,
@@ -100,6 +100,9 @@ class RexMainViewModel(
 
     private val _localProjects = MutableStateFlow<List<RexProjectEntity>>(emptyList())
     private val _localWorkspaces = mutableMapOf<String, ActiveWorkspaceState>()
+
+    val firebaseConnected: Boolean
+        get() = isFirebaseAvailable()
 
     private fun isCloudAiReady(cfg: RexLocalSettings): Boolean {
         return isFirebaseAvailable() ||
@@ -265,6 +268,86 @@ class RexMainViewModel(
 
     // --- Analyzers ---
 
+    fun analyzeCombinedApkAndScreenshots(
+        apkUri: Uri?,
+        apkUrl: String?,
+        screenshotUris: List<Uri>,
+        notes: String
+    ) {
+        if (apkUri == null && apkUrl.isNullOrBlank() && screenshotUris.isEmpty()) {
+            _workspace.update { it.copy(errorMessage = "Attach an APK file/URL and/or UI screenshots first.") }
+            return
+        }
+        if (apkUri == null && apkUrl.isNullOrBlank() && screenshotUris.isNotEmpty()) {
+            analyzeScreenshots(screenshotUris, notes)
+            return
+        }
+        viewModelScope.launch {
+            val sourceDesc = apkUri?.lastPathSegment ?: apkUrl?.trim() ?: "APK"
+            beginAnalysis(
+                SourceInputType.APK_WITH_SCREENSHOTS,
+                sourceDesc,
+                "Step 1/3: Decoding APK manifest, DEX classes & architecture layers..."
+            )
+            _workspace.update { it.copy(uploadedScreenshotUris = screenshotUris) }
+
+            val apkResult = if (apkUri != null) {
+                apkAnalyzer.analyzeFromUri(apkUri)
+            } else {
+                apkAnalyzer.analyzeFromUrl(apkUrl.orEmpty().trim())
+            }
+
+            apkResult.fold(
+                onSuccess = { apkReport ->
+                    var visionReport: ScreenshotAnalysisReport? = null
+                    if (screenshotUris.isNotEmpty()) {
+                        _workspace.update {
+                            it.copy(
+                                apkReport = apkReport,
+                                progressPercent = 45,
+                                progressLabel = "Step 2/3: Inspecting ${screenshotUris.size} UI screenshot(s)..."
+                            )
+                        }
+                        visionReport = aiEngine.analyzeScreenshots(screenshotUris, notes).getOrNull()
+                        if (visionReport != null && isFirebaseAvailable()) {
+                            repository.recordAiUsage()
+                        }
+                    }
+
+                    val combinedEvidence = RexAiEngine.buildEvidenceSummary(apkReport, null, null, visionReport)
+                    val resolvedName = apkReport.packageName.takeIf { it != "Unknown" } ?: apkReport.fileName
+                    _workspace.update {
+                        it.copy(
+                            projectName = resolvedName,
+                            apkReport = apkReport,
+                            screenshotReport = visionReport,
+                            jobStatus = JobStatus.AI_PROCESSING,
+                            progressPercent = 70,
+                            progressLabel = "Step 3/3: Fusing APK (${apkReport.dexTotalClasses} classes) + UI into Kotlin/Compose..."
+                        )
+                    }
+                    runAiReportAndInitialCode(
+                        projectName = resolvedName,
+                        sourceType = SourceInputType.APK_WITH_SCREENSHOTS,
+                        sourceLocation = sourceDesc,
+                        evidence = combinedEvidence,
+                        apkPackage = apkReport.packageName,
+                        initialFiles = listOf(
+                            GeneratedFile(
+                                path = "extracted/AndroidManifest.xml",
+                                language = "xml",
+                                content = apkReport.manifestXmlPreview.ifBlank { "<!-- Binary manifest decoded -->" }
+                            )
+                        )
+                    )
+                },
+                onFailure = { err ->
+                    failAnalysis("APK inspection failed: ${err.localizedMessage ?: "Invalid APK"}")
+                }
+            )
+        }
+    }
+
     fun analyzeApkUri(uri: Uri) {
         viewModelScope.launch {
             beginAnalysis(SourceInputType.APK_FILE, uri.lastPathSegment ?: "Uploaded APK", "Validating APK & decoding binary manifest...")
@@ -301,7 +384,7 @@ class RexMainViewModel(
                 apkReport = report,
                 jobStatus = JobStatus.AI_PROCESSING,
                 progressPercent = 55,
-                progressLabel = "APK parsed (${report.dexTotalClasses} classes). Generating AI reconstruction plan..."
+                progressLabel = "APK parsed (${report.dexTotalClasses} classes). Generating reconstruction plan..."
             )
         }
         runAiReportAndInitialCode(
@@ -322,12 +405,14 @@ class RexMainViewModel(
 
     fun analyzeScreenshots(uris: List<Uri>, notes: String) {
         viewModelScope.launch {
-            beginAnalysis(SourceInputType.SCREENSHOTS, "${uris.size} screenshot(s)", "Analyzing UI hierarchy with Gemini Vision...")
+            beginAnalysis(SourceInputType.SCREENSHOTS, "${uris.size} screenshot(s)", "Extracting UI colors, layout hierarchy & screens...")
             _workspace.update { it.copy(uploadedScreenshotUris = uris) }
 
             aiEngine.analyzeScreenshots(uris, notes).fold(
                 onSuccess = { visionReport ->
-                    repository.recordAiUsage()
+                    if (isFirebaseAvailable()) {
+                        repository.recordAiUsage()
+                    }
                     val evidence = RexAiEngine.buildEvidenceSummary(null, null, null, visionReport)
                     _workspace.update {
                         it.copy(
@@ -347,7 +432,7 @@ class RexMainViewModel(
                     )
                 },
                 onFailure = { err ->
-                    failAnalysis("Screenshot vision analysis failed: ${err.localizedMessage ?: "AI error"}")
+                    failAnalysis("Screenshot UI analysis failed: ${err.localizedMessage ?: "Decode error"}")
                 }
             )
         }
@@ -501,15 +586,16 @@ class RexMainViewModel(
                 apkReport = currentState.apkReport,
                 websiteReport = currentState.websiteReport,
                 gitHubReport = currentState.gitHubReport,
-                initialFiles = initialFiles
+                initialFiles = initialFiles,
+                screenshotReport = currentState.screenshotReport
             )
             val v1 = ProjectVersionSnapshot(
                 versionNumber = 1,
-                label = "v1 — On-Device Static Analysis & Scaffold",
+                label = "v1 — On-Device Reverse Engineering & Scaffold",
                 summary = bundle.summary,
                 files = bundle.files
             )
-            val bannerNotice = "${bundle.summary} Add a Custom AI Endpoint in Settings for cloud LLM reasoning."
+            val bannerNotice = bundle.summary
             val localId = currentState.projectId ?: UUID.randomUUID().toString()
             _workspace.update {
                 it.copy(

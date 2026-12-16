@@ -104,6 +104,7 @@ class ApkAnalyzerEngine(private val context: Context) {
         val dexClasses = linkedSetOf<String>()
         val dependencies = linkedSetOf<String>()
         val endpoints = linkedSetOf<String>()
+        val architectureFlows = linkedSetOf<String>()
         val layouts = mutableListOf<String>()
         val images = mutableListOf<String>()
         val nativeLibs = mutableListOf<String>()
@@ -131,6 +132,7 @@ class ApkAnalyzerEngine(private val context: Context) {
                             dexClasses.addAll(dexSummary.classSample)
                             dependencies.addAll(dexSummary.inferredDependencies)
                             endpoints.addAll(dexSummary.apiEndpoints)
+                            architectureFlows.addAll(dexSummary.architectureFlows)
                         }
                     }
                     name.startsWith("res/layout/") && layouts.size < 60 -> {
@@ -176,6 +178,7 @@ class ApkAnalyzerEngine(private val context: Context) {
             nativeLibraries = nativeLibs,
             detectedDependencies = dependencies.toList(),
             apiEndpointsFound = endpoints.toList(),
+            architectureGraph = architectureFlows.toList(),
             manifestXmlPreview = manifestInfo.xmlText,
             totalZipEntries = totalEntries,
             verificationNotice = "Manifest, DEX classes, resources, and native libraries were parsed directly from the supplied APK binary. Private backend source code, original signing keys, and stripped server logic cannot be recovered."

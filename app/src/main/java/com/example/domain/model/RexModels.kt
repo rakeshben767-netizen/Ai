@@ -7,6 +7,7 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class SourceInputType(val displayName: String, val badge: String) {
+    APK_WITH_SCREENSHOTS("APK + Screenshots", "REX"),
     APK_FILE("APK File", "APK"),
     APK_URL("APK Download URL", "URL"),
     SCREENSHOTS("UI Screenshots", "VISION"),
@@ -68,6 +69,7 @@ data class ApkInspectionReport(
     val nativeLibraries: List<String> = emptyList(),
     val detectedDependencies: List<String> = emptyList(),
     val apiEndpointsFound: List<String> = emptyList(),
+    val architectureGraph: List<String> = emptyList(),
     val manifestXmlPreview: String = "",
     val totalZipEntries: Int = 0,
     val verificationNotice: String = ""

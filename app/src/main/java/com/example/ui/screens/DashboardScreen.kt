@@ -97,14 +97,14 @@ fun DashboardScreen(
 
     val launchTools = remember {
         listOf(
-            LaunchToolItem(SourceInputType.APK_FILE, "Upload APK", "Binary manifest & DEX parser", Icons.Filled.Android, RexElectricBlue, "launch_apk_file"),
+            LaunchToolItem(SourceInputType.APK_WITH_SCREENSHOTS, "APK + UI Studio", "Combine APK + screenshots", Icons.Filled.Android, RexElectricBlue, "launch_apk_with_screenshots"),
+            LaunchToolItem(SourceInputType.APK_FILE, "Upload APK", "Binary manifest & DEX parser", Icons.Filled.Android, RexCyanMint, "launch_apk_file"),
+            LaunchToolItem(SourceInputType.SCREENSHOTS, "Screenshots", "UI colors & screen extractor", Icons.Filled.Image, RexNeonPurple, "launch_screenshots"),
             LaunchToolItem(SourceInputType.APK_URL, "APK URL", "Fetch & inspect remote APK", Icons.Filled.Link, RexNeonPurple, "launch_apk_url"),
-            LaunchToolItem(SourceInputType.SCREENSHOTS, "Screenshots", "Gemini Neon UI vision flow", Icons.Filled.Image, RexElectricBlue, "launch_screenshots"),
             LaunchToolItem(SourceInputType.GITHUB_URL, "GitHub Repo", "Tree, deps & code audit", Icons.Filled.Code, RexCyanMint, "launch_github_url"),
             LaunchToolItem(SourceInputType.GITHUB_ZIP, "Project ZIP", "Android Studio / source ZIP", Icons.Filled.FolderZip, RexNeonPurple, "launch_project_zip"),
             LaunchToolItem(SourceInputType.WEBSITE_URL, "Website URL", "HTML, CSS, JS & frameworks", Icons.Filled.Public, RexElectricBlue, "launch_website_url"),
-            LaunchToolItem(SourceInputType.HTML_SOURCE, "HTML / JS", "Inspect pasted web source", Icons.Filled.Html, RexCyanMint, "launch_html_source"),
-            LaunchToolItem(null, "AI Architect", "Deep thinking & web search", Icons.Filled.AutoAwesome, RexNeonPurple, "launch_ai_chat")
+            LaunchToolItem(null, "AI Architect", "Cloud Q&A & deep reasoning", Icons.Filled.AutoAwesome, RexNeonPurple, "launch_ai_chat")
         )
     }
 

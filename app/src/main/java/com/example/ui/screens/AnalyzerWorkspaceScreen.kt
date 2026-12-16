@@ -65,6 +65,7 @@ import com.example.domain.model.ScreenshotAnalysisReport
 import com.example.domain.model.SourceInputType
 import com.example.domain.model.WebsiteInspectionReport
 import com.example.ui.components.EvidenceBadge
+import com.example.ui.components.LiveAppPreviewDialog
 import com.example.ui.components.RexGlassCard
 import com.example.ui.components.RexSectionHeader
 import com.example.ui.theme.RexCyanMint
@@ -77,6 +78,7 @@ import com.example.viewmodel.ActiveWorkspaceState
 fun AnalyzerWorkspaceScreen(
     workspace: ActiveWorkspaceState,
     onSelectInputType: (SourceInputType) -> Unit,
+    onAnalyzeCombinedApkAndScreenshots: (apkUri: Uri?, apkUrl: String?, screenshotUris: List<Uri>, notes: String) -> Unit,
     onAnalyzeApkUri: (Uri) -> Unit,
     onAnalyzeApkUrl: (String) -> Unit,
     onAnalyzeScreenshots: (List<Uri>, String) -> Unit,
@@ -90,7 +92,15 @@ fun AnalyzerWorkspaceScreen(
     onOpenCodeWorkspace: () -> Unit
 ) {
     var selectedSubTab by remember { mutableIntStateOf(0) }
+    var showLivePreview by remember { mutableStateOf(false) }
     val subTabs = listOf("Ingest & Facts", "Modifications", "Before / After")
+
+    if (showLivePreview) {
+        LiveAppPreviewDialog(
+            workspace = workspace,
+            onDismiss = { showLivePreview = false }
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = selectedSubTab) {
@@ -108,6 +118,7 @@ fun AnalyzerWorkspaceScreen(
             0 -> IngestAndFactsTab(
                 workspace = workspace,
                 onSelectInputType = onSelectInputType,
+                onAnalyzeCombinedApkAndScreenshots = onAnalyzeCombinedApkAndScreenshots,
                 onAnalyzeApkUri = onAnalyzeApkUri,
                 onAnalyzeApkUrl = onAnalyzeApkUrl,
                 onAnalyzeScreenshots = onAnalyzeScreenshots,
@@ -115,7 +126,8 @@ fun AnalyzerWorkspaceScreen(
                 onAnalyzeRawHtml = onAnalyzeRawHtml,
                 onAnalyzeGitHubUrl = onAnalyzeGitHubUrl,
                 onAnalyzeZipUri = onAnalyzeZipUri,
-                onGoToMods = { selectedSubTab = 1 }
+                onGoToMods = { selectedSubTab = 1 },
+                onLaunchPreview = { showLivePreview = true }
             )
             1 -> ModificationStudioTab(
                 workspace = workspace,
@@ -126,7 +138,8 @@ fun AnalyzerWorkspaceScreen(
             )
             2 -> BeforeAfterComparisonTab(
                 workspace = workspace,
-                onOpenCodeWorkspace = onOpenCodeWorkspace
+                onOpenCodeWorkspace = onOpenCodeWorkspace,
+                onLaunchPreview = { showLivePreview = true }
             )
         }
     }
@@ -137,6 +150,7 @@ fun AnalyzerWorkspaceScreen(
 private fun IngestAndFactsTab(
     workspace: ActiveWorkspaceState,
     onSelectInputType: (SourceInputType) -> Unit,
+    onAnalyzeCombinedApkAndScreenshots: (apkUri: Uri?, apkUrl: String?, screenshotUris: List<Uri>, notes: String) -> Unit,
     onAnalyzeApkUri: (Uri) -> Unit,
     onAnalyzeApkUrl: (String) -> Unit,
     onAnalyzeScreenshots: (List<Uri>, String) -> Unit,
@@ -144,11 +158,17 @@ private fun IngestAndFactsTab(
     onAnalyzeRawHtml: (String, String) -> Unit,
     onAnalyzeGitHubUrl: (String, String) -> Unit,
     onAnalyzeZipUri: (Uri, String) -> Unit,
-    onGoToMods: () -> Unit
+    onGoToMods: () -> Unit,
+    onLaunchPreview: () -> Unit
 ) {
     var urlInput by remember(workspace.sourceType) { mutableStateOf("") }
     var extraInput by remember(workspace.sourceType) { mutableStateOf("") }
     var pickedScreenshots by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var combinedApkUri by remember { mutableStateOf<Uri?>(null) }
+
+    val combinedApkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) combinedApkUri = uri
+    }
 
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onAnalyzeApkUri(uri)
@@ -193,6 +213,104 @@ private fun IngestAndFactsTab(
                 Spacer(Modifier.height(12.dp))
 
                 when (workspace.sourceType) {
+                    SourceInputType.APK_WITH_SCREENSHOTS -> {
+                        Text(
+                            text = "Upload an APK for binary/DEX system analysis AND attach UI screenshots so REX AI maps both internal logic and visual layout into a working Material 3 app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { combinedApkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*")) },
+                            enabled = !workspace.isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("pick_combined_apk_button")
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                combinedApkUri?.lastPathSegment?.substringAfterLast('/')?.let { "APK Ready: $it" }
+                                    ?: "1. Select Target APK File"
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = urlInput,
+                            onValueChange = { urlInput = it },
+                            label = { Text("Or APK URL (optional if file selected)") },
+                            placeholder = { Text("https://example.com/app-debug.apk") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            enabled = !workspace.isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("pick_combined_screenshots_button")
+                        ) {
+                            Icon(Icons.Filled.Image, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (pickedScreenshots.isEmpty()) "2. Attach App UI Screenshots (up to 5)"
+                                else "2. Screenshots Attached (${pickedScreenshots.size}/5)"
+                            )
+                        }
+                        if (pickedScreenshots.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pickedScreenshots.forEach { uri ->
+                                    AsyncImage(
+                                        model = uri,
+                                        contentDescription = "Attached app screenshot",
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(10.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = extraInput,
+                            onValueChange = { extraInput = it },
+                            label = { Text("Screen names / notes (optional)") },
+                            placeholder = { Text("e.g. Home, Player, Settings") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                onAnalyzeCombinedApkAndScreenshots(
+                                    combinedApkUri,
+                                    urlInput.takeIf { it.isNotBlank() },
+                                    pickedScreenshots,
+                                    extraInput
+                                )
+                            },
+                            enabled = !workspace.isBusy && (combinedApkUri != null || urlInput.isNotBlank() || pickedScreenshots.isNotEmpty()),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("run_combined_rex_button")
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Run Deep APK + UI Reverse Engineering")
+                        }
+                    }
+
                     SourceInputType.APK_FILE -> {
                         Text(
                             text = "Select an authorized .apk file. REX AI validates ZIP integrity, decodes binary AndroidManifest.xml, inspects classes*.dex, and catalogs resources & native libraries.",
@@ -474,6 +592,16 @@ private fun ApkEvidenceSection(apk: ApkInspectionReport, onGoToMods: () -> Unit)
             }
         }
 
+        if (apk.architectureGraph.isNotEmpty()) {
+            RexGlassCard {
+                Text("Recovered System Architecture (REA Map)", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                apk.architectureGraph.forEach { layer ->
+                    Text("• $layer", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
         if (apk.manifestXmlPreview.isNotBlank()) {
             RexGlassCard {
                 Text("Decoded AndroidManifest.xml Preview", style = MaterialTheme.typography.titleMedium)
@@ -491,7 +619,7 @@ private fun ApkEvidenceSection(apk: ApkInspectionReport, onGoToMods: () -> Unit)
                 }
                 Spacer(Modifier.height(10.dp))
                 Button(onClick = onGoToMods, modifier = Modifier.fillMaxWidth()) {
-                    Text("View AI Modification & Reconstruction Plan")
+                    Text("View Modification & Reconstruction Plan")
                 }
             }
         }
@@ -757,7 +885,8 @@ private fun ModificationStudioTab(
 @Composable
 private fun BeforeAfterComparisonTab(
     workspace: ActiveWorkspaceState,
-    onOpenCodeWorkspace: () -> Unit
+    onOpenCodeWorkspace: () -> Unit,
+    onLaunchPreview: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -851,11 +980,21 @@ private fun BeforeAfterComparisonTab(
                 }
 
                 Button(
+                    onClick = onLaunchPreview,
+                    enabled = workspace.activeFiles.isNotEmpty() || workspace.apkReport != null || workspace.screenshotReport != null,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("launch_live_preview_button")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Launch Interactive App Preview")
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
                     onClick = onOpenCodeWorkspace,
                     enabled = workspace.activeFiles.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Inspect Generated Files & Diffs")
+                    Text("Inspect Generated Files, Diffs & Export ZIP")
                 }
             }
         }

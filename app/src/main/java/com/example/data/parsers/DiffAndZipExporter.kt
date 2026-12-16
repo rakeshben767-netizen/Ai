@@ -119,8 +119,10 @@ object DiffAndZipExporter {
         projectName: String,
         files: List<GeneratedFile>
     ): List<GeneratedFile> {
-        val hasSettings = files.any { it.path.endsWith("settings.gradle.kts") }
-        val hasAppBuild = files.any { it.path.endsWith("app/build.gradle.kts") }
+        val hasSettings = files.any { it.path.equals("settings.gradle.kts", ignoreCase = true) }
+        val hasRootBuild = files.any { it.path.equals("build.gradle.kts", ignoreCase = true) }
+        val hasAppBuild = files.any { it.path.equals("app/build.gradle.kts", ignoreCase = true) }
+        val hasWorkflow = files.any { it.path.endsWith("build-apk.yml", ignoreCase = true) }
         val result = files.toMutableList()
         if (!hasSettings) {
             result.add(
@@ -148,7 +150,7 @@ object DiffAndZipExporter {
                 )
             )
         }
-        if (!hasAppBuild) {
+        if (!hasRootBuild) {
             result.add(
                 GeneratedFile(
                     path = "build.gradle.kts",
@@ -162,6 +164,8 @@ object DiffAndZipExporter {
                     """.trimIndent()
                 )
             )
+        }
+        if (!hasAppBuild) {
             result.add(
                 GeneratedFile(
                     path = "app/build.gradle.kts",
@@ -190,12 +194,44 @@ object DiffAndZipExporter {
                             kotlinOptions { jvmTarget = "11" }
                         }
                         dependencies {
-                            implementation(platform("androidx.compose:compose-bom:2024.10.00"))
-                            implementation("androidx.activity:activity-compose:1.9.3")
+                            implementation(platform("androidx.compose:compose-bom:2025.02.00"))
+                            implementation("androidx.activity:activity-compose:1.10.0")
                             implementation("androidx.compose.material3:material3")
                             implementation("androidx.compose.ui:ui")
                             implementation("androidx.compose.ui:ui-tooling-preview")
                         }
+                    """.trimIndent()
+                )
+            )
+        }
+        if (!hasWorkflow) {
+            result.add(
+                GeneratedFile(
+                    path = ".github/workflows/build-apk.yml",
+                    language = "yaml",
+                    content = """
+                        name: Build Debug APK
+                        on:
+                          push:
+                            branches: [ main ]
+                          workflow_dispatch:
+                        jobs:
+                          build:
+                            runs-on: ubuntu-latest
+                            steps:
+                              - uses: actions/checkout@v4
+                              - uses: actions/setup-java@v4
+                                with:
+                                  distribution: temurin
+                                  java-version: '17'
+                              - uses: gradle/actions/setup-gradle@v4
+                                with:
+                                  gradle-version: '8.11.1'
+                              - run: gradle :app:assembleDebug --no-daemon
+                              - uses: actions/upload-artifact@v4
+                                with:
+                                  name: app-debug-apk
+                                  path: app/build/outputs/apk/debug/app-debug.apk
                     """.trimIndent()
                 )
             )

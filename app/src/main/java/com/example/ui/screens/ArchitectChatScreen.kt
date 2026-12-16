@@ -56,6 +56,7 @@ import com.example.viewmodel.ActiveWorkspaceState
 @Composable
 fun ArchitectChatScreen(
     workspace: ActiveWorkspaceState,
+    isCloudChatReady: Boolean = true,
     onSendMessage: (text: String, useDeepThinking: Boolean, useSearchGrounding: Boolean) -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -112,6 +113,19 @@ fun ArchitectChatScreen(
         }
 
         Spacer(Modifier.height(8.dp))
+
+        if (!isCloudChatReady) {
+            RexGlassCard {
+                Text("On-Device Engine Active", style = MaterialTheme.typography.titleSmall, color = RexCyanMint)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "APK binary/DEX reverse engineering, UI screenshot color/layout extraction, Live App Preview, and ZIP export all work offline. Connect Firebase (google-services.json) or an optional Custom Endpoint in Settings for live cloud Q&A.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
 
         LazyColumn(
             state = listState,

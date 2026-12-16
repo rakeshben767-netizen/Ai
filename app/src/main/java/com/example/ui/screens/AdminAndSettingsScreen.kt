@@ -63,6 +63,7 @@ fun AdminAndSettingsScreen(
     userProfile: RexUserProfile?,
     userEmail: String,
     isAdmin: Boolean,
+    firebaseConnected: Boolean,
     settings: RexLocalSettings,
     platformSettings: PlatformSettingsEntity,
     adminUsersState: DataUiState<List<RexUserProfile>>,
@@ -79,6 +80,13 @@ fun AdminAndSettingsScreen(
     var customModel by remember(settings.customModelName) { mutableStateOf(settings.customModelName) }
     var customKey by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
     var backendUrl by remember(settings.backendApiUrl) { mutableStateOf(settings.backendApiUrl) }
+    var showCustomFields by remember(settings.aiEngineMode, settings.customEndpointUrl) {
+        mutableStateOf(
+            settings.aiEngineMode == AiEngineMode.CUSTOM_ENDPOINT ||
+                settings.customEndpointUrl.isNotBlank() ||
+                settings.backendApiUrl.isNotBlank()
+        )
+    }
 
     var globalDefaultModel by remember(platformSettings.defaultModel) { mutableStateOf(platformSettings.defaultModel) }
     var globalMaxMb by remember(platformSettings.maxUploadMb) { mutableStateOf(platformSettings.maxUploadMb.toString()) }
@@ -160,10 +168,42 @@ fun AdminAndSettingsScreen(
         item {
             RexGlassCard {
                 RexSectionHeader(
-                    title = "AI & Backend Engine",
-                    subtitle = "Switch between Firebase AI Logic and independent vLLM / FastAPI servers",
+                    title = "AI & Reverse Engineering Engine",
+                    subtitle = "Built-in Cloud + On-Device engine requires zero external server setup",
                     icon = Icons.Filled.Dns
                 )
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = RexCyanMint.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, RexCyanMint.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = when {
+                                settings.aiEngineMode == AiEngineMode.CUSTOM_ENDPOINT && settings.customEndpointUrl.isNotBlank() ->
+                                    "Active: Custom AI Server (${settings.customModelName})"
+                                firebaseConnected ->
+                                    "Connected: Firebase AI Logic (Gemini) + On-Device Analyzer"
+                                else ->
+                                    "Ready: On-Device Reverse Engineering Engine Active"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = RexCyanMint
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (firebaseConnected) {
+                                "Gemini AI, APK binary/DEX inspection, Screenshot Vision, Live App Preview, and ZIP export are all active."
+                            } else {
+                                "APK binary/DEX inspection, Screenshot color/layout extraction, Live App Preview, and Android Studio ZIP export all work automatically without any external URL."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -172,52 +212,67 @@ fun AdminAndSettingsScreen(
                     AiEngineMode.entries.forEach { mode ->
                         FilterChip(
                             selected = settings.aiEngineMode == mode,
-                            onClick = { onSelectAiMode(mode) },
+                            onClick = {
+                                onSelectAiMode(mode)
+                                if (mode == AiEngineMode.CUSTOM_ENDPOINT) showCustomFields = true
+                            },
                             label = { Text(mode.label) },
                             modifier = Modifier.testTag("ai_mode_${mode.name}")
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = customUrl,
-                    onValueChange = { customUrl = it },
-                    label = { Text("Custom vLLM / OpenAI-Compatible Endpoint URL") },
-                    placeholder = { Text("https://ai.yourdomain.com/v1") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = customModel,
-                    onValueChange = { customModel = it },
-                    label = { Text("Custom Open-Weight Model ID") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = customKey,
-                    onValueChange = { customKey = it },
-                    label = { Text("Custom Endpoint Bearer Token (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = backendUrl,
-                    onValueChange = { backendUrl = it },
-                    label = { Text("REX FastAPI Build Worker URL (optional)") },
-                    placeholder = { Text("https://api.yourdomain.com") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { onSaveServerSettings(customUrl, customModel, customKey, backendUrl) },
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_server_settings_button")
+                OutlinedButton(
+                    onClick = { showCustomFields = !showCustomFields },
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Save Engine & Backend Configuration")
+                    Text(
+                        if (showCustomFields) "Hide Optional Custom Server Settings"
+                        else "Configure Optional Custom Server (Advanced)"
+                    )
+                }
+                if (showCustomFields) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = customUrl,
+                        onValueChange = { customUrl = it },
+                        label = { Text("Custom OpenAI / vLLM Endpoint URL (optional)") },
+                        placeholder = { Text("https://ai.yourdomain.com/v1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = customModel,
+                        onValueChange = { customModel = it },
+                        label = { Text("Custom Model ID (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = customKey,
+                        onValueChange = { customKey = it },
+                        label = { Text("Custom Endpoint Bearer Token (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = backendUrl,
+                        onValueChange = { backendUrl = it },
+                        label = { Text("REX FastAPI Build Worker URL (optional)") },
+                        placeholder = { Text("https://api.yourdomain.com") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { onSaveServerSettings(customUrl, customModel, customKey, backendUrl) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_server_settings_button")
+                    ) {
+                        Text("Save Optional Server Configuration")
+                    }
                 }
             }
         }

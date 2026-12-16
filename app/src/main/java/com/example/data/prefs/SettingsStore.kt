@@ -15,12 +15,12 @@ private val Context.rexDataStore: DataStore<Preferences> by preferencesDataStore
 
 enum class AiEngineMode(val label: String, val subtitle: String) {
     FIREBASE_AI_LOGIC(
-        label = "Firebase AI Logic",
-        subtitle = "Gemini 4 Hydrogen, Neon Vision & Carbon High-Thinking"
+        label = "Auto (Cloud + On-Device)",
+        subtitle = "Uses Gemini AI when configured; runs full On-Device Reverse Engineering automatically"
     ),
     CUSTOM_ENDPOINT(
-        label = "Self-Hosted vLLM / FastAPI",
-        subtitle = "Independent OpenAI-compatible inference server"
+        label = "Custom AI Server (Optional)",
+        subtitle = "Connect your own OpenAI-compatible, vLLM, or FastAPI endpoint"
     )
 }
 

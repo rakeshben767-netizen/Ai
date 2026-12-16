@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
+import com.example.data.parsers.OnDeviceVisionAnalyzer
 import com.example.domain.model.ApkInspectionReport
 import com.example.domain.model.GitHubInspectionReport
 import com.example.domain.model.WebsiteInspectionReport
@@ -373,9 +374,7 @@ class RexAiEngine(private val context: Context) {
             }
 
             if (!isFirebaseInitialized(context)) {
-                return Result.failure(
-                    IllegalStateException("Gemini Vision requires google-services.json in the build.")
-                )
+                return OnDeviceVisionAnalyzer.analyze(context, uris, contextNotes)
             }
 
             val jsonText = runWithFallback(primaryVisionModel, fallbackVisionModel) { model ->
@@ -767,6 +766,9 @@ class RexAiEngine(private val context: Context) {
                 appendLine("Detected Libraries: ${it.detectedDependencies.joinToString()}")
                 appendLine("API Endpoints Found: ${it.apiEndpointsFound.take(10).joinToString()}")
                 appendLine("Native Libs: ${it.nativeLibraries.take(10).joinToString()}")
+                if (it.architectureGraph.isNotEmpty()) {
+                    appendLine("Recovered Architecture Layers: ${it.architectureGraph.joinToString(" | ")}")
+                }
             }
             web?.let {
                 appendLine("=== VERIFIED WEBSITE FACTS ===")

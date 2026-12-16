@@ -6,6 +6,7 @@ import com.example.domain.model.GitHubInspectionReport
 import com.example.domain.model.ModCategory
 import com.example.domain.model.ModificationRecommendation
 import com.example.domain.model.ModificationReport
+import com.example.domain.model.ScreenshotAnalysisReport
 import com.example.domain.model.SourceInputType
 import com.example.domain.model.WebsiteInspectionReport
 import java.util.UUID
@@ -32,10 +33,12 @@ object StaticReportAndScaffoldBuilder {
         apkReport: ApkInspectionReport?,
         websiteReport: WebsiteInspectionReport?,
         gitHubReport: GitHubInspectionReport?,
-        initialFiles: List<GeneratedFile>
+        initialFiles: List<GeneratedFile>,
+        screenshotReport: ScreenshotAnalysisReport? = null
     ): StaticAnalysisBundle {
         return when {
-            apkReport != null -> buildForApk(projectName, apkReport, initialFiles)
+            apkReport != null -> buildForApk(projectName, apkReport, screenshotReport, initialFiles)
+            screenshotReport != null -> buildForScreenshots(projectName, sourceLocation, screenshotReport, initialFiles)
             websiteReport != null -> buildForWebsite(projectName, sourceLocation, websiteReport, initialFiles)
             gitHubReport != null -> buildForRepository(projectName, sourceLocation, gitHubReport, initialFiles)
             else -> buildGeneric(projectName, sourceType, sourceLocation, initialFiles)
@@ -45,6 +48,7 @@ object StaticReportAndScaffoldBuilder {
     private fun buildForApk(
         projectName: String,
         apk: ApkInspectionReport,
+        screenshots: ScreenshotAnalysisReport?,
         initialFiles: List<GeneratedFile>
     ): StaticAnalysisBundle {
         val safePkg = sanitizePackageName(apk.packageName.takeIf { it.isNotBlank() && it != "Unknown" } ?: projectName)
@@ -68,19 +72,22 @@ object StaticReportAndScaffoldBuilder {
         val existingFeatures = buildList {
             add("Package ${apk.packageName} v${apk.versionName} (${apk.versionCode})")
             if (apk.activities.isNotEmpty()) {
-                add("${apk.activities.size} Activity screen(s): ${apk.activities.take(6).joinToString(", ")}")
+                add("${apk.activities.size} Activity screen(s): ${apk.activities.take(6).joinToString(", ") { it.substringAfterLast('.') }}")
+            }
+            if (apk.architectureGraph.isNotEmpty()) {
+                addAll(apk.architectureGraph)
             }
             if (apk.services.isNotEmpty()) {
                 add("${apk.services.size} background Service(s): ${apk.services.take(4).joinToString(", ")}")
-            }
-            if (apk.receivers.isNotEmpty()) {
-                add("${apk.receivers.size} BroadcastReceiver(s)")
             }
             if (apk.detectedDependencies.isNotEmpty()) {
                 add("Detected SDKs: ${apk.detectedDependencies.joinToString(", ")}")
             }
             if (apk.apiEndpointsFound.isNotEmpty()) {
-                add("${apk.apiEndpointsFound.size} string-pool API/URL reference(s)")
+                add("${apk.apiEndpointsFound.size} API/URL endpoint(s) recovered from DEX")
+            }
+            if (screenshots != null) {
+                add("UI Vision fused ${screenshots.screenCount} screenshot(s): ${screenshots.screens.joinToString(", ") { it.screenName }}")
             }
         }
 
@@ -155,16 +162,16 @@ object StaticReportAndScaffoldBuilder {
                 ModificationRecommendation(
                     id = UUID.randomUUID().toString(),
                     category = ModCategory.UI_DESIGN,
-                    title = if (hasCompose) "Modernize Material 3 Theme & Navigation" else "Reconstruct Legacy Views into Jetpack Compose",
-                    whatChanges = "Build an edge-to-edge Material 3 scaffold in MainActivity.kt with adaptive theme tokens and screen routes matching detected activities.",
-                    whyChange = "Provides responsive layouts across phones, foldables, and tablets with centralized theming.",
+                    title = if (screenshots != null) "Reconstruct UI with Extracted Screenshot Palette & Multi-Screen Nav" else if (hasCompose) "Modernize Material 3 Theme & Navigation" else "Reconstruct Legacy Views into Jetpack Compose",
+                    whatChanges = "Build an interactive Material 3 bottom-navigation Compose app matching detected Activities and screenshot visual tokens.",
+                    whyChange = "Delivers a working, responsive native UI closely aligned with the original app structure.",
                     affectedScreen = apk.activities.firstOrNull()?.substringAfterLast('.') ?: "MainScreen",
                     affectedFiles = listOf(
                         "app/src/main/java/$pkgPath/MainActivity.kt",
                         "app/src/main/java/$pkgPath/ui/theme/Theme.kt",
                         "app/src/main/java/$pkgPath/ui/InspectionOverviewScreen.kt"
                     ),
-                    expectedResult = "Clean Material 3 Jetpack Compose entry point ready for Android Studio.",
+                    expectedResult = "Interactive multi-tab Jetpack Compose app ready to preview and export.",
                     selected = true
                 )
             )
@@ -185,44 +192,121 @@ object StaticReportAndScaffoldBuilder {
             }
         }
 
+        val uiSummary = buildString {
+            append("Decoded ${apk.resourceLayouts.size} XML layout(s) and ${apk.resourceImages.size} image asset(s). ")
+            append(if (hasCompose) "Jetpack Compose symbols detected in DEX. " else "View-based / stripped UI symbols detected. ")
+            if (screenshots != null) {
+                append("Fused ${screenshots.screenCount} UI screenshot(s): ${screenshots.appRelationshipSummary}")
+            }
+        }
+
         val report = ModificationReport(
             existingFeatures = existingFeatures,
             existingArchitecture = "Android APK (${apk.packageName}) • minSdk ${apk.minSdk} / targetSdk ${apk.targetSdk} • " +
                 "${apk.dexFileCount} DEX (${apk.dexTotalClasses} classes, ${apk.dexTotalMethods} methods) • " +
                 "${apk.nativeLibraries.size} native libs.",
-            uiDesignAnalysis = "Decoded ${apk.resourceLayouts.size} XML layout(s) and ${apk.resourceImages.size} image asset(s). " +
-                if (hasCompose) "Jetpack Compose symbols detected in DEX." else "Traditional View / XML layout structure or stripped UI symbols detected.",
+            uiDesignAnalysis = uiSummary,
             potentialBugs = potentialBugs,
             missingFeatures = listOf(
-                "Declarative Compose UI layer for detected screens",
+                "Interactive Compose navigation shell across detected screens",
                 "Explicit network security configuration"
             ),
             performanceIssues = performanceIssues,
             securityIssues = securityIssues,
             recommendations = recommendations,
             reconstructionSteps = listOf(
-                "Review decoded AndroidManifest.xml permissions and exported components.",
-                "Customize generated Material 3 theme and screen routes in MainActivity.kt.",
-                "Export the Android Studio ZIP and implement domain repositories for detected endpoints."
+                "Review recovered DEX architecture layers & decoded AndroidManifest.xml.",
+                "Test the interactive reconstructed UI in Live Preview (Before / After tab).",
+                "Export the complete Android Studio + GitHub Actions ZIP to compile the rebuilt APK."
             )
         )
 
-        val generatedFiles = buildApkScaffoldFiles(apk, safePkg, pkgPath, cleartextUrls, report, initialFiles)
-        val summary = "On-device static analysis completed for ${apk.packageName} (${apk.dexTotalClasses} classes, ${generatedFiles.size} files)."
+        val generatedFiles = buildApkScaffoldFiles(apk, screenshots, safePkg, pkgPath, cleartextUrls, report, initialFiles)
+        val combinedLabel = if (screenshots != null) "APK + ${screenshots.screenCount} screenshot(s)" else "APK"
+        val summary = "Reverse engineered $combinedLabel for ${apk.packageName} (${apk.dexTotalClasses} classes, ${generatedFiles.size} files)."
         return StaticAnalysisBundle(report = report, summary = summary, files = generatedFiles)
+    }
+
+    private fun buildForScreenshots(
+        projectName: String,
+        sourceLocation: String,
+        shots: ScreenshotAnalysisReport,
+        initialFiles: List<GeneratedFile>
+    ): StaticAnalysisBundle {
+        val safePkg = sanitizePackageName(projectName.ifBlank { "rex_vision_app" })
+        val pkgPath = safePkg.replace('.', '/')
+        val palette = extractThemePalette(shots)
+
+        val recommendations = listOf(
+            ModificationRecommendation(
+                id = UUID.randomUUID().toString(),
+                category = ModCategory.UI_DESIGN,
+                title = "Build Material 3 Theme from Extracted Pixel Tokens",
+                whatChanges = "Configure primary ${palette.primaryHex}, background ${palette.backgroundHex}, and surface ${palette.surfaceHex} in Theme.kt.",
+                whyChange = "Matches the uploaded UI screenshots accurately.",
+                affectedScreen = "All Screens",
+                affectedFiles = listOf("app/src/main/java/$pkgPath/ui/theme/Theme.kt"),
+                expectedResult = "Consistent palette across dark/light screens.",
+                selected = true
+            ),
+            ModificationRecommendation(
+                id = UUID.randomUUID().toString(),
+                category = ModCategory.FEATURE,
+                title = "Wire ${shots.screenCount}-Screen Compose Navigation",
+                whatChanges = "Create interactive NavigationBar tabs for ${shots.screens.joinToString(", ") { it.screenName }}.",
+                whyChange = "Lets you switch screens immediately in Live Preview and Android Studio.",
+                affectedScreen = "MainActivity",
+                affectedFiles = listOf("app/src/main/java/$pkgPath/MainActivity.kt"),
+                expectedResult = "Interactive multi-screen prototype.",
+                selected = true
+            )
+        )
+
+        val report = ModificationReport(
+            existingFeatures = shots.screens.map { "${it.screenName}: ${it.components.joinToString(", ")}" },
+            existingArchitecture = "UI Vision Reconstruction (${shots.screenCount} screen(s) from $sourceLocation)",
+            uiDesignAnalysis = shots.appRelationshipSummary,
+            potentialBugs = emptyList(),
+            missingFeatures = listOf("Attach target APK to bind real DEX endpoints & manifest permissions"),
+            performanceIssues = emptyList(),
+            securityIssues = emptyList(),
+            recommendations = recommendations,
+            reconstructionSteps = shots.reconstructionPlan.ifEmpty {
+                listOf("Launch Live App Preview to test the multi-screen layout.", "Export Android Studio ZIP.")
+            }
+        )
+
+        val syntheticApk = ApkInspectionReport(
+            fileName = sourceLocation,
+            packageName = safePkg,
+            versionName = "1.0.0",
+            versionCode = "1",
+            minSdk = "26",
+            targetSdk = "35",
+            activities = shots.screens.map { "$safePkg.${sanitizeClassName(it.screenName)}Activity" }
+        )
+        val files = buildApkScaffoldFiles(syntheticApk, shots, safePkg, pkgPath, emptyList(), report, initialFiles)
+        return StaticAnalysisBundle(
+            report = report,
+            summary = "Extracted ${shots.screenCount} UI screen(s) & generated ${files.size} Compose files.",
+            files = files
+        )
     }
 
     private fun buildApkScaffoldFiles(
         apk: ApkInspectionReport,
+        screenshots: ScreenshotAnalysisReport?,
         safePkg: String,
         pkgPath: String,
         cleartextUrls: List<String>,
         report: ModificationReport,
         initialFiles: List<GeneratedFile>
     ): List<GeneratedFile> {
+        val palette = extractThemePalette(screenshots)
         val cleanPermissions = apk.permissions.take(15).joinToString("\n") { perm ->
             "    <uses-permission android:name=\"$perm\" />"
         }
+        val appLabel = escapeXml(apk.packageName.substringAfterLast('.').ifBlank { "ReconstructedApp" })
         val manifestContent = buildString {
             appendLine("""<?xml version="1.0" encoding="utf-8"?>""")
             appendLine("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">""")
@@ -231,7 +315,10 @@ object StaticReportAndScaffoldBuilder {
             }
             appendLine("""    <application""")
             appendLine("""        android:allowBackup="false"""")
-            appendLine("""        android:label="${escapeXml(apk.packageName.substringAfterLast('.').ifBlank { "ReconstructedApp" })}" """)
+            if (cleartextUrls.isNotEmpty()) {
+                appendLine("""        android:networkSecurityConfig="@xml/network_security_config"""")
+            }
+            appendLine("""        android:label="$appLabel"""")
             appendLine("""        android:supportsRtl="true">""")
             appendLine("""        <activity""")
             appendLine("""            android:name=".MainActivity"""")
@@ -281,6 +368,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
 }
@@ -295,21 +383,22 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+// Extracted palette from UI screenshots & design tokens
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF38BDF8),
-    secondary = Color(0xFFA855F7),
-    background = Color(0xFF070B14),
-    surface = Color(0xFF0F172A)
+    primary = Color(${palette.primaryLongHex}),
+    secondary = Color(${palette.secondaryLongHex}),
+    background = Color(${palette.backgroundLongHex}),
+    surface = Color(${palette.surfaceLongHex})
 )
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0284C7),
-    secondary = Color(0xFF7E22CE)
+    primary = Color(${palette.primaryLongHex}),
+    secondary = Color(${palette.secondaryLongHex})
 )
 
 @Composable
 fun ReconstructedAppTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = ${palette.preferDark},
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
@@ -319,9 +408,22 @@ fun ReconstructedAppTheme(
 }
 """.trimIndent()
 
-        val activityItems = apk.activities.take(10).map { it.substringAfterLast('.') }.ifEmpty { listOf("MainScreen") }
-        val activityItemsLiteral = activityItems.joinToString(", ") { "\"${escapeKotlin(it)}\"" }
+        val screenTitles = buildList {
+            screenshots?.screens?.forEach { add(it.screenName) }
+            apk.activities.forEach { act ->
+                val short = act.substringAfterLast('.').removeSuffix("Activity").ifBlank { "Main" }
+                if (none { it.equals(short, ignoreCase = true) }) add(short)
+            }
+            if (isEmpty()) {
+                add("Home")
+                add("Explore")
+                add("Settings")
+            }
+        }.take(5)
+
+        val screenLiterals = screenTitles.joinToString(", ") { "\"${escapeKotlin(it)}\"" }
         val endpointsLiteral = apk.apiEndpointsFound.take(8).joinToString(", ") { "\"${escapeKotlin(it)}\"" }
+        val layersLiteral = apk.architectureGraph.take(6).joinToString(", ") { "\"${escapeKotlin(it)}\"" }
 
         val screenContent = """
 package $safePkg.ui
@@ -336,17 +438,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun InspectionOverviewScreen(modifier: Modifier = Modifier) {
-    val reconstructedScreens = listOf($activityItemsLiteral)
-    val observedEndpoints = listOf($endpointsLiteral)
+fun InspectionOverviewScreen(
+    activeTabTitle: String,
+    modifier: Modifier = Modifier
+) {
+    var search by remember { mutableStateOf("") }
+    var actionCount by remember { mutableStateOf(0) }
+    val endpoints = remember { listOf($endpointsLiteral) }
+    val architectureLayers = remember { listOf($layersLiteral) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -357,37 +470,43 @@ fun InspectionOverviewScreen(modifier: Modifier = Modifier) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "${escapeKotlin(apk.packageName)}",
+                        text = "${escapeKotlin(appLabel)} • ${'$'}activeTabTitle",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Version ${escapeKotlin(apk.versionName)} • ${apk.dexTotalClasses} DEX classes",
+                        text = "Package ${escapeKotlin(apk.packageName)} v${escapeKotlin(apk.versionName)}",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = { actionCount++ }) {
+                        Text("Trigger ${'$'}activeTabTitle Action (${'$'}actionCount)")
+                    }
                 }
             }
         }
-        items(reconstructedScreens) { screenName ->
+        item {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                label = { Text("Filter modules or endpoints") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        items(architectureLayers.filter { search.isBlank() || it.contains(search, true) }) { layer ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text(text = screenName, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Detected Android screen entry point",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Text(text = layer, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
-        if (observedEndpoints.isNotEmpty()) {
-            item {
+        if (endpoints.isNotEmpty()) {
+            items(endpoints.filter { search.isBlank() || it.contains(search, true) }) { url ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Text("Observed String-Pool URLs", style = MaterialTheme.typography.titleSmall)
-                        Spacer(Modifier.height(4.dp))
-                        observedEndpoints.forEach { url ->
-                            Text(text = url, style = MaterialTheme.typography.bodySmall)
-                        }
+                        Text("Recovered Endpoint", style = MaterialTheme.typography.labelSmall)
+                        Text(text = url, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -406,11 +525,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import $safePkg.ui.InspectionOverviewScreen
 import $safePkg.ui.theme.ReconstructedAppTheme
@@ -430,20 +558,38 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppShell() {
+    val tabs = remember { listOf($screenLiterals) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(title = { Text("${escapeKotlin(apk.packageName.substringAfterLast('.').ifBlank { "REX App" })}") })
+            TopAppBar(title = { Text("${escapeKotlin(appLabel)}") })
+        },
+        bottomBar = {
+            NavigationBar {
+                tabs.forEachIndexed { idx, label ->
+                    NavigationBarItem(
+                        selected = selectedTab == idx,
+                        onClick = { selectedTab = idx },
+                        icon = { Icon(Icons.Filled.Apps, contentDescription = label) },
+                        label = { Text(label.take(12), maxLines = 1) }
+                    )
+                }
+            }
         }
     ) { innerPadding ->
-        InspectionOverviewScreen(modifier = Modifier.padding(innerPadding))
+        InspectionOverviewScreen(
+            activeTabTitle = tabs.getOrElse(selectedTab) { "Home" },
+            modifier = Modifier.padding(innerPadding)
+        )
     }
 }
 """.trimIndent()
 
         val reportMd = buildMarkdownReport(
             title = apk.packageName,
-            subtitle = "APK On-Device Binary Inspection (${apk.fileName}, SHA-256 ${apk.sha256.take(16)}...)",
+            subtitle = "APK + UI On-Device Inspection (${apk.fileName})",
             report = report
         )
 
@@ -747,8 +893,8 @@ class MainActivity : ComponentActivity() {
 
                 file.path.endsWith("Theme.kt") && (lower.contains("dark") || lower.contains("theme") || lower.contains("ui")) -> {
                     val newContent = file.content.replace(
-                        "darkTheme: Boolean = true",
-                        "darkTheme: Boolean = true // Enforced Material 3 dark contrast palette"
+                        "darkTheme: Boolean = false",
+                        "darkTheme: Boolean = true"
                     ).let {
                         if (it == file.content) {
                             "$it\n// Applied theme update: ${instructions.trim().take(80)}"
@@ -762,12 +908,19 @@ class MainActivity : ComponentActivity() {
                 }
 
                 file.path.endsWith("AndroidManifest.xml") && (lower.contains("https") || lower.contains("security") || lower.contains("harden") || lower.contains("cleartext")) -> {
-                    val newContent = if (!file.content.contains("networkSecurityConfig")) {
-                        file.content.replace(
+                    var newContent = file.content
+                    if (!newContent.contains("networkSecurityConfig")) {
+                        newContent = newContent.replace(
                             "android:allowBackup=\"false\"",
                             "android:allowBackup=\"false\"\n        android:networkSecurityConfig=\"@xml/network_security_config\""
                         )
-                    } else file.content
+                    }
+                    if (!newContent.contains("usesCleartextTraffic")) {
+                        newContent = newContent.replace(
+                            "android:allowBackup=\"false\"",
+                            "android:allowBackup=\"false\"\n        android:usesCleartextTraffic=\"false\""
+                        )
+                    }
                     file.copy(
                         content = newContent,
                         isModified = newContent != file.content,
@@ -815,12 +968,56 @@ class MainActivity : ComponentActivity() {
         return summary to updated
     }
 
+    private data class ExtractedPalette(
+        val backgroundHex: String,
+        val primaryHex: String,
+        val surfaceHex: String,
+        val backgroundLongHex: String,
+        val primaryLongHex: String,
+        val secondaryLongHex: String,
+        val surfaceLongHex: String,
+        val preferDark: Boolean
+    )
+
+    private fun extractThemePalette(screenshots: ScreenshotAnalysisReport?): ExtractedPalette {
+        val tokens = screenshots?.screens
+            ?.flatMap { it.colorTokens }
+            ?.mapNotNull { normalizeHex(it) }
+            .orEmpty()
+        val bg = tokens.getOrNull(0) ?: "#070B14"
+        val primary = tokens.getOrNull(1) ?: "#38BDF8"
+        val surface = tokens.getOrNull(2) ?: "#0F172A"
+        val secondary = tokens.getOrNull(3) ?: "#A855F7"
+        val preferDark = screenshots?.screens?.any {
+            it.typographyNotes.contains("Dark", ignoreCase = true)
+        } ?: true
+        return ExtractedPalette(
+            backgroundHex = bg,
+            primaryHex = primary,
+            surfaceHex = surface,
+            backgroundLongHex = "0xFF${bg.removePrefix("#")}",
+            primaryLongHex = "0xFF${primary.removePrefix("#")}",
+            secondaryLongHex = "0xFF${secondary.removePrefix("#")}",
+            surfaceLongHex = "0xFF${surface.removePrefix("#")}",
+            preferDark = preferDark
+        )
+    }
+
+    private fun normalizeHex(raw: String): String? {
+        val cleaned = raw.trim().removePrefix("#").uppercase()
+        return when (cleaned.length) {
+            6 if cleaned.all { it in '0'..'9' || it in 'A'..'F' } -> "#$cleaned"
+            8 if cleaned.all { it in '0'..'9' || it in 'A'..'F' } -> "#${cleaned.takeLast(6)}"
+            else -> null
+        }
+    }
+
     private fun buildMarkdownReport(
         title: String,
         subtitle: String,
         report: ModificationReport
     ): String = buildString {
-        appendLine("# REX AI Static Technical Report — $title")
+        appendLine("# REX AI Technical Reverse Engineering Report — $title")
         appendLine("_${subtitle}_")
         appendLine()
         appendLine("## Architecture")
@@ -877,6 +1074,11 @@ class MainActivity : ComponentActivity() {
             parts.size == 1 -> "com.rexgenerated.${parts.first()}"
             else -> "com.rexgenerated.app"
         }
+    }
+
+    private fun sanitizeClassName(raw: String): String {
+        val cleaned = raw.filter { it.isLetterOrDigit() }
+        return cleaned.replaceFirstChar { it.uppercase() }.ifBlank { "Main" }
     }
 
     private fun escapeKotlin(value: String): String =
